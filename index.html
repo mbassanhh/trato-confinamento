@@ -2514,7 +2514,7 @@ body{background:#f4f8f7}
  <div class="field" style="max-width:250px;margin:16px 0 10px"><label for="diesel_mes_faturamento">MÊS / ANO DOS SERVIÇOS FATURADOS</label><input id="diesel_mes_faturamento" type="month" onchange="dieselSelecionarMesFaturamento(this.value)"></div><h4 style="margin:16px 0 8px">SERVIÇOS FATURADOS — MÊS SELECIONADO</h4><div id="diesel_fhistorico" style="width:100%;max-width:100%;min-width:0;overflow:hidden"></div></div>
    <div class="panel"><div class="section-head"><div><h3>RELATÓRIO MENSAL</h3><p>Consumo, manutenções, faturamento e resultado por máquina.</p></div><div class="field"><label>Mês</label><input id="diesel_mes" type="month" onchange="dieselRender()"></div></div><div id="diesel_relatorio"></div></div>
 
- <div class="panel"><p class="notice">HISTÓRICO DA PLANILHA: EXIBIÇÃO DE CONSULTA. OS LANÇAMENTOS ANTERIORES À DATA BASE NÃO SÃO REAPLICADOS AO ESTOQUE. O DETALHAMENTO POR MÁQUINA E O TOTAL DO TANQUE SÃO VISÕES DISTINTAS E NÃO DEVEM SER SOMADOS ENTRE SI.</p><h3>HISTÓRICO DE MOVIMENTAÇÕES</h3><div id="diesel_historico"></div></div>
+ <div class="panel"><p class="notice">HISTÓRICO DA PLANILHA: EXIBIÇÃO DE CONSULTA. OS LANÇAMENTOS ANTERIORES À DATA BASE NÃO SÃO REAPLICADOS AO ESTOQUE. O DETALHAMENTO POR MÁQUINA E O TOTAL DO TANQUE SÃO VISÕES DISTINTAS E NÃO DEVEM SER SOMADOS ENTRE SI.</p><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap"><h3>HISTÓRICO DE MOVIMENTAÇÕES</h3><button type="button" class="btn primary no-print" onclick="dieselGerarPDFHistorico()">GERAR PDF</button></div><div id="diesel_historico"></div></div>
 </section>
 <section id="farmaciaCotacao" class="page admin-only">
  <div class="panel"><div class="section-head"><div><h2>COTAÇÃO DE MEDICAMENTOS</h2><p>Selecione os medicamentos que deseja comprar, ajuste as quantidades e compare cinco fornecedores. A seleção fica salva no Supabase.</p></div><span class="tag">ADMINISTRADOR</span></div>
@@ -5072,7 +5072,7 @@ function tgHomLista(n,fase){
 }
 function tgHomPronto(n){return tgSistema==='SEMI'||n===1||Array.from({length:n-1},(_,i)=>i+1).every(k=>tgHomDadosNumero(k).fase==='concluido');}
 function tgHomCongelarPlano(n,d){if(!d.planoCongelado){const p=tgHomPlanoDinamico(n);if(!p)return false;d.planoCongelado=JSON.parse(JSON.stringify(p));d.versaoDieta=tgHomFicha?.versaoDieta||null;d.congeladoEm=new Date().toISOString();}return true;}
-function tgHomPlanoValido(n){const p=tgHomFicha?.planos?.[n];return !!(p&&p.ingredientes.length&&p.currais.length);}
+function tgHomPlanoValido(n){const p=tgHomDadosNumero(n).planoCongelado||tgHomFicha?.planos?.[n];return !!(p&&p.ingredientes.length&&p.currais.length);}
 // HOMOLOGAÇÃO LOCAL: nenhuma chamada de gravação ao banco de produção.
 const tgHomExemplo={ingredientes:[],currais:[]}; // NÃO UTILIZAR DADOS FICTÍCIOS
 function tgHomKey(){return 'homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+document.getElementById('tgCarga').value;}
@@ -5212,7 +5212,7 @@ function tgHomEsc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&
 function tgHomCargasConcluidas(){
  const cargas=tgSistema==='SEMI'?[1]:[1,2,3,4],dia=tgHomDia(),sistema=tgSistema;
  return cargas.filter(n=>['aguardando_distribuicao','currais'].includes(tgHomDadosNumero(n).fase)
-   && !tgProdFilaLer().some(x=>x.dia===dia&&x.sistema===sistema&&Number(x.n)===n&&x.etapa==='ingredientes'));
+   && (tgHomDadosNumero(n).planoCongelado?.ingredientes||[]).every((x,i)=>Object.prototype.hasOwnProperty.call(tgHomDadosNumero(n).registros||{},'I'+i)));
 }
 // Seleção explícita obrigatória para abrir qualquer distribuição, inclusive após recarregar.
 let tgHomDistribuicaoSelecionada='';
@@ -5307,7 +5307,7 @@ function tgProdFilaAdicionar(n,d){
    }
    for(const [chaveNome,nome] of conhecidos)if(!presentes.has(chaveNome))itens.push({nome,previsto:0,id:null,realizado:0});
   }
-  fila.push({chave,dia,sistema,n,etapa,versao:tgHomFicha.versaoDieta,itens});
+  fila.push({chave,dia,sistema,n,etapa,versao:d.versaoDieta||tgHomFicha?.versaoDieta||null,itens});
  }
  tgProdFilaGravar(fila);tgHomOfflineStatus();if(navigator.onLine)tgProdSincronizar();
 }
@@ -5400,7 +5400,7 @@ async function tgProdSincronizar(){
  }finally{
   tgProdEmCurso=false;
   tgHomOfflineStatus();
-  if(tgSistema&&tgHomFicha)tgHomRender();
+  if(tgSistema&&tgHomFicha&&!document.getElementById('tgHomPeso'))tgHomRender();
  }
 }
 window.addEventListener('online',()=>{if(perfilLogado==='TRATADOR')tgProdSincronizar()});
@@ -5518,7 +5518,7 @@ function tgHomRender(){
  if(!tgSistema)return;
  const el=document.getElementById('tgHomTela');if(!el)return;
  tgHomOfflineStatus();
- if(tgHomRecuperacaoErro){el.innerHTML='<p style="color:#a12525;font-weight:700">'+tgHomEsc(tgHomRecuperacaoErro)+'</p>';return;}
+ if(tgHomRecuperacaoErro&&!((tgSistema==='SEMI'?[1]:[1,2,3,4]).some(n=>{const d=tgHomDadosNumero(n);return d.planoCongelado&&['aguardando_distribuicao','currais'].includes(d.fase);}))){el.innerHTML='<p style="color:#a12525;font-weight:700">'+tgHomEsc(tgHomRecuperacaoErro)+'</p>';return;}
  if(!tgHomFicha){el.innerHTML='<p style="color:#a12525;font-weight:700">'+(tgHomFichaErro?'FICHA OFICIAL INDISPONÍVEL: '+tgHomEsc(tgHomFichaErro):'CARREGANDO PREVISÕES OFICIAIS...')+'</p>'+(perfilLogado==='TRATADOR'?'':tgHomBotaoReiniciar());return;}
  const avisoFonte='';
  if(tgHomFicha.sistema!==tgSistema||tgHomFicha.dia!==tgHomDia()){el.textContent='FICHA DE OUTRO SISTEMA OU DATA. SELECIONE NOVAMENTE.';return;}
@@ -5654,7 +5654,7 @@ async function tgHomConfirmar(){
  atual.horarios=atual.horarios||{};atual.horarios[prefix+i]=new Date().toISOString();
  if(fase==='ingredientes'&&tgHomLista(n,'ingredientes').length&&tgHomLista(n,'ingredientes').every((x,j)=>Object.prototype.hasOwnProperty.call(atual.registros,'I'+j)))atual.fase='aguardando_distribuicao';
  if(fase==='currais'&&tgHomLista(n,'currais').length&&tgHomLista(n,'currais').every((x,j)=>Object.prototype.hasOwnProperty.call(atual.registros,'C'+j)))atual.fase='concluido';
- try{localStorage.setItem('homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+n,JSON.stringify(atual));tgProdRecuperarNotas();}catch(e){tgNotaAviso('NÃO FOI POSSÍVEL SALVAR LOCALMENTE: '+(e.message||e));return;}if(['aguardando_distribuicao','concluido'].includes(atual.fase))tgProdFilaAdicionar(n,atual);tgHomLog(fase==='ingredientes'?'INGREDIENTE_CONFIRMADO':'CURRAL_DISTRIBUIDO',{carregamento:n,item:lista[i]?.[0],peso_kg:peso,etapa:atual.fase});if(atual.fase==='concluido'){tgHomAtualizarOpcoes('');tgHomOfflineStatus();}if(atual.fase==='aguardando_distribuicao'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');}else if(atual.fase==='concluido'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';}tgHomRender();
+ try{localStorage.setItem('homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+n,JSON.stringify(atual));tgProdRecuperarNotas();}catch(e){tgNotaAviso('NÃO FOI POSSÍVEL SALVAR LOCALMENTE: '+(e.message||e));return;}if(['aguardando_distribuicao','concluido'].includes(atual.fase))tgProdFilaAdicionar(n,atual);tgHomLog(fase==='ingredientes'?'INGREDIENTE_CONFIRMADO':'CURRAL_DISTRIBUIDO',{carregamento:n,item:lista[i]?.[0],peso_kg:peso,etapa:atual.fase});if(atual.fase==='concluido'){tgHomAtualizarOpcoes('');tgHomOfflineStatus();}if(atual.fase==='aguardando_distribuicao'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');}else if(atual.fase==='concluido'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';}tgHomRender();if(navigator.onLine)void tgProdSincronizar();
 }
 function tgHomBotaoReiniciar(){return '<button type="button" style="display:block;width:100%;margin-top:18px;background:#fff;color:#9a342a;border:1px solid #cda49f;border-radius:9px;padding:12px;font-weight:700" onclick="tgHomReiniciarTesteSistema()">LIBERAR CARREGAMENTOS PARA NOVO TESTE</button>';}
 function tgHomReiniciarTesteSistema(){
@@ -8575,6 +8575,15 @@ function dieselRender(){
  const corpo=r.por.map(x=>'<tr><td>'+dieselEsc(x.nome)+'</td><td>'+(x.horas===null?'—':dieselN(x.horas))+'</td><td>'+dieselN(x.interno)+'</td><td>'+dieselN(x.externo)+'</td><td>'+(x.horas>0?dieselN(x.litros/x.horas):'—')+'</td><td>'+(x.horas>0?dieselR(x.custo/x.horas):'—')+'</td><td>'+(x.base==null?'—':dieselN(x.base))+'</td><td>'+dieselR(x.custo)+'</td><td>'+dieselR(x.manut)+'</td><td>'+dieselR(x.custo+x.manut)+'</td><td>'+(x.faturamento===null?'—':dieselR(x.faturamento))+'</td><td>'+(x.faturamento===null?'—':dieselR(x.faturamento-x.custo-x.manut))+'</td></tr>').join('');
  dieselEl('diesel_relatorio').innerHTML='<div style="overflow-x:auto"><table><thead><tr><th>MÁQUINA</th><th>HORAS/KM*</th><th>DIESEL INTERNO (L)</th><th>DIESEL EXTERNO (L)</th><th>L/H*</th><th>R$/H*</th><th>BASE L/H</th><th>CUSTO DIESEL</th><th>MANUTENÇÕES</th><th>GASTO MÁQUINA</th><th>FATURADO (R$)</th><th>RESULTADO (R$)</th></tr></thead><tbody>'+corpo+'</tbody></table></div><p class="notice">* Horas/km acumulados entre leituras válidas, incluindo a primeira leitura do mês e sua leitura anterior quando disponível. Sem leitura anterior, usa somente intervalos comprovados dentro do mês. L/h e R$/h são estimativas com base nos abastecimentos do período. Não mistura horímetro com quilometragem.</p>';
  dieselEl('diesel_historico').innerHTML='<div style="overflow-x:auto"><table><thead><tr><th>DATA</th><th>TIPO</th><th>MÁQUINA</th><th>LITROS</th><th>PREÇO/L</th><th>HORÍMETRO/KM</th><th>OBSERVAÇÃO</th></tr></thead><tbody>'+[...dieselMovimentos,...DIESEL_HISTORICO_PLANILHA.movimentos].sort((a,b)=>String(b.data_movimento).localeCompare(String(a.data_movimento))).slice(0,200).map(x=>'<tr><td>'+dieselData(x.data_movimento)+'</td><td>'+dieselEsc(x.tipo.replaceAll('_',' '))+'</td><td>'+dieselEsc(x.maquina||dieselNome(x.maquina_id))+'</td><td>'+dieselN(x.litros)+'</td><td>'+(x.preco_litro==null?'—':dieselR(x.preco_litro))+'</td><td>'+(x.horimetro_km==null?'—':dieselN(x.horimetro_km))+'</td><td>'+dieselEsc(x.observacao)+'</td></tr>').join('')+'</tbody></table></div>';
+}
+function dieselGerarPDFHistorico(){
+ const tabela=dieselEl('diesel_historico')?.querySelector('table');
+ if(!tabela || !tabela.tBodies[0]?.rows.length){alert('SEM MOVIMENTAÇÕES PARA IMPRIMIR');return;}
+ let interno=0,externo=0;
+ for(const row of tabela.tBodies[0].rows){const tipo=row.cells[1].textContent.trim();const litros=Number(row.cells[3].textContent.replace(/\./g,'').replace(',','.'));if(!Number.isFinite(litros))continue;if(tipo==='ABASTECIMENTO INTERNO')interno+=litros;if(tipo==='ABASTECIMENTO EXTERNO')externo+=litros;}
+ const w=window.open('','_blank');if(!w){alert('PERMITA A ABERTURA DE POP-UPS PARA GERAR O PDF');return;}
+ w.document.write('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Histórico de movimentações - Abastecimentos</title><style>@page{size:A4 landscape;margin:12mm}body{font:11px Arial;color:#17212b}h1{font-size:18px;margin:0 0 8px}h2{font-size:14px}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #ddd;padding:6px;text-align:left}th{background:#eee}thead{display:table-header-group}tr{break-inside:avoid}p{margin:8px 0}</style></head><body><h1>FAZENDA NOVA ESPERANÇA</h1><h2>HISTÓRICO DE MOVIMENTAÇÕES — ABASTECIMENTOS</h2><p>Emissão: '+new Date().toLocaleString('pt-BR')+' | Registros: '+tabela.tBodies[0].rows.length+'</p><p><strong>Abastecimento interno: '+dieselN(interno)+' L | Abastecimento externo: '+dieselN(externo)+' L</strong></p><p>Totais referentes aos registros exibidos; resumos do tanque não são somados ao detalhamento por máquina.</p>'+tabela.outerHTML+'</body></html>');
+ w.document.close();w.focus();w.print();
 }
 async function dieselSalvarFaturamentoIndividual(){
  const botao=dieselEl('diesel_fsalvar');if(botao.disabled)return;

@@ -4718,6 +4718,54 @@ async function tgOficialConfirmarSobraAdmin(dia,sistema,sobra){
 // A leitura é somente leitura. Nenhum lançamento é enviado ao Supabase.
 let tgHomFicha=null,tgHomFichaErro='',tgHomOfflineAviso='';
 let tgFichaSolicitacao=0;
+async function trLocaisConfinamentoOficiais(dia){
+ const locais=[];
+ const norm=v=>String(v||'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();
+   const oficial=await supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',dia)
+     .eq('sistema','CONTROLE').like('localizacao','__GRADE_OFICIAL_V2__%').order('id',{ascending:false}).limit(1);
+   if(oficial.error)throw oficial.error;
+   const texto=oficial.data?.[0]?.motivo||'';
+   if(!texto.startsWith('TRATOS_ESTADO:'))throw Error('PUBLIQUE A GRADE ADMINISTRATIVA ATUALIZADA ANTES DE CARREGAR.');
+   const pacote=JSON.parse(texto.slice('TRATOS_ESTADO:'.length));
+   if(pacote.dia!==dia)throw Error('PREVISÃO OFICIAL DE OUTRA DATA.');
+   const realizadosOficiais=await supa.from('tratos_realizados').select('localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia).eq('sistema','CONFINAMENTO');
+   if(realizadosOficiais.error)throw realizadosOficiais.error;
+   const chaveOficial=v=>norm(v).replace(/^BAIA\s+/,'').replace(/\s+/g,' ');
+   const realizadosPorLocal=new Map((realizadosOficiais.data||[]).map(x=>[chaveOficial(x.localizacao),x]));
+   const notaValidacao=await supa.from('tratos_ajustes_df').select('localizacao,quantidade_kg').eq('data_referencia',dia).eq('sistema','CONFINAMENTO').eq('tipo','DESCONTO_NOTA_2').eq('desconto_selecionado',true);
+   if(notaValidacao.error)throw notaValidacao.error;
+   const notaPorLocal=new Map((notaValidacao.data||[]).map(x=>[chaveOficial(x.localizacao),Number(x.quantidade_kg)]));
+   for(const r of Object.values(pacote.registros||{})){
+    if(r.__sistema!=='CONFINAMENTO'||r.comDieta===false||!(Number(r.total)>0))continue;
+    // Usar SEMPRE o total da grade administrativa publicada, inclusive em pacotes
+    // legados que não guardavam o detalhamento dos quatro tratos.
+    // Nunca recorrer a leituras_cocho para construir carregamentos do Confinamento.
+    const totalOficial=Number(r.total);
+    if(!Number.isFinite(totalOficial)||totalOficial<0)throw Error('TOTAL ADMINISTRATIVO INVÁLIDO: '+r.__local);
+    const completo=Array.isArray(r.__tratos_ajustados)&&r.__tratos_ajustados.length===4;
+    const divisao=completo?r.__tratos_ajustados.map(Number):trDividir(totalOficial,trCochoConfig().pctCurral(r.__local));
+    const realizadoOficial=realizadosPorLocal.get(chaveOficial(r.__local));
+    const valoresRealizados=[1,2,3,4].map(i=>realizadoOficial?.['trato_'+i]);
+    const somaRealizada=valoresRealizados.reduce((a,v)=>a+Number(v??0),0);
+    const descontoOficial=notaPorLocal.get(chaveOficial(r.__local))||0;
+    const saldoOficial=Math.max(0,totalOficial-somaRealizada-descontoOficial);
+    if(!divisao||divisao.some(x=>!Number.isFinite(x)||x<0))throw Error('PREVISÃO ADMINISTRATIVA INVÁLIDA: '+r.__local);
+    const pendentes=valoresRealizados.map((v,i)=>v==null?i:-1).filter(i=>i>=0);
+    const somaDivisao=divisao.reduce((a,b)=>a+b,0);
+    if(!pendentes.length)divisao.fill(0);
+    else if(valoresRealizados.some(v=>v!=null)){
+      // Atualizar somente saldo pendente usando os pesos da publicação oficial.
+      const pesos=divisao.map((v,i)=>pendentes.includes(i)?v:0);
+      if(!pesos.some(v=>v>0)&&saldoOficial>0)pesos[pendentes[pendentes.length-1]]=1;
+      const ativos=pendentes.filter(i=>pesos[i]>0), soma=pesos.reduce((a,b)=>a+b,0);
+      divisao.fill(0); let restante=saldoOficial;
+      ativos.forEach((i,pos)=>{const v=pos===ativos.length-1?restante:Math.min(restante,Math.round(saldoOficial*pesos[i]/soma));divisao[i]=v;restante-=v;});
+      if(Math.abs(divisao.reduce((a,b)=>a+b,0)-saldoOficial)>0.01)throw Error('SALDO ADMINISTRATIVO INVÁLIDO: '+r.__local);
+    }else if(Math.abs(somaDivisao-totalOficial)>0.01&&!(descontoOficial>0&&divisao[0]===0&&Math.abs(somaDivisao-(totalOficial-descontoOficial))<=0.01))throw Error('PREVISÃO ADMINISTRATIVA INVÁLIDA: '+r.__local);
+    locais.push({nome:r.__local,divisao,realizados:valoresRealizados});
+   }
+ return locais;
+}
 async function tgHomCarregarFicha(){
  const sistemaSolicitado=tgSistema;
  const solicitacao=++tgFichaSolicitacao;
@@ -4785,49 +4833,7 @@ async function tgHomCarregarFicha(){
    locais.length=0;
    // No celular a grade pode não estar montada. Buscar a última publicação oficial,
    // com as quatro previsões ajustadas, nunca recalcular da leitura antiga.
-   const oficial=await supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',dia)
-     .eq('sistema','CONTROLE').like('localizacao','__GRADE_OFICIAL_V2__%').order('id',{ascending:false}).limit(1);
-   if(oficial.error)throw oficial.error;
-   const texto=oficial.data?.[0]?.motivo||'';
-   if(!texto.startsWith('TRATOS_ESTADO:'))throw Error('PUBLIQUE A GRADE ADMINISTRATIVA ATUALIZADA ANTES DE CARREGAR.');
-   const pacote=JSON.parse(texto.slice('TRATOS_ESTADO:'.length));
-   if(pacote.dia!==dia)throw Error('PREVISÃO OFICIAL DE OUTRA DATA.');
-   const realizadosOficiais=await supa.from('tratos_realizados').select('localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia).eq('sistema','CONFINAMENTO');
-   if(realizadosOficiais.error)throw realizadosOficiais.error;
-   const chaveOficial=v=>norm(v).replace(/^BAIA\s+/,'').replace(/\s+/g,' ');
-   const realizadosPorLocal=new Map((realizadosOficiais.data||[]).map(x=>[chaveOficial(x.localizacao),x]));
-   const notaValidacao=await supa.from('tratos_ajustes_df').select('localizacao,quantidade_kg').eq('data_referencia',dia).eq('sistema','CONFINAMENTO').eq('tipo','DESCONTO_NOTA_2').eq('desconto_selecionado',true);
-   if(notaValidacao.error)throw notaValidacao.error;
-   const notaPorLocal=new Map((notaValidacao.data||[]).map(x=>[chaveOficial(x.localizacao),Number(x.quantidade_kg)]));
-   for(const r of Object.values(pacote.registros||{})){
-    if(r.__sistema!=='CONFINAMENTO'||r.comDieta===false||!(Number(r.total)>0))continue;
-    // Usar SEMPRE o total da grade administrativa publicada, inclusive em pacotes
-    // legados que não guardavam o detalhamento dos quatro tratos.
-    // Nunca recorrer a leituras_cocho para construir carregamentos do Confinamento.
-    const totalOficial=Number(r.total);
-    if(!Number.isFinite(totalOficial)||totalOficial<0)throw Error('TOTAL ADMINISTRATIVO INVÁLIDO: '+r.__local);
-    const completo=Array.isArray(r.__tratos_ajustados)&&r.__tratos_ajustados.length===4;
-    const divisao=completo?r.__tratos_ajustados.map(Number):trDividir(totalOficial,trCochoConfig().pctCurral(r.__local));
-    const realizadoOficial=realizadosPorLocal.get(chaveOficial(r.__local));
-    const valoresRealizados=[1,2,3,4].map(i=>realizadoOficial?.['trato_'+i]);
-    const somaRealizada=valoresRealizados.reduce((a,v)=>a+Number(v??0),0);
-    const descontoOficial=notaPorLocal.get(chaveOficial(r.__local))||0;
-    const saldoOficial=Math.max(0,totalOficial-somaRealizada-descontoOficial);
-    if(!divisao||divisao.some(x=>!Number.isFinite(x)||x<0))throw Error('PREVISÃO ADMINISTRATIVA INVÁLIDA: '+r.__local);
-    const pendentes=valoresRealizados.map((v,i)=>v==null?i:-1).filter(i=>i>=0);
-    const somaDivisao=divisao.reduce((a,b)=>a+b,0);
-    if(!pendentes.length)divisao.fill(0);
-    else if(valoresRealizados.some(v=>v!=null)){
-      // Atualizar somente saldo pendente usando os pesos da publicação oficial.
-      const pesos=divisao.map((v,i)=>pendentes.includes(i)?v:0);
-      if(!pesos.some(v=>v>0)&&saldoOficial>0)pesos[pendentes[pendentes.length-1]]=1;
-      const ativos=pendentes.filter(i=>pesos[i]>0), soma=pesos.reduce((a,b)=>a+b,0);
-      divisao.fill(0); let restante=saldoOficial;
-      ativos.forEach((i,pos)=>{const v=pos===ativos.length-1?restante:Math.min(restante,Math.round(saldoOficial*pesos[i]/soma));divisao[i]=v;restante-=v;});
-      if(Math.abs(divisao.reduce((a,b)=>a+b,0)-saldoOficial)>0.01)throw Error('SALDO ADMINISTRATIVO INVÁLIDO: '+r.__local);
-    }else if(Math.abs(somaDivisao-totalOficial)>0.01&&!(descontoOficial>0&&divisao[0]===0&&Math.abs(somaDivisao-(totalOficial-descontoOficial))<=0.01))throw Error('PREVISÃO ADMINISTRATIVA INVÁLIDA: '+r.__local);
-    locais.push({nome:r.__local,divisao,realizados:valoresRealizados});
-   }
+   locais.push(...await trLocaisConfinamentoOficiais(dia));
    // Somente o pacote publicado com quatro tratos é a fonte do tratador.
   }
   // Confinamento nunca deve utilizar a leitura de cocho como fonte de carregamento.
@@ -4999,7 +5005,7 @@ function trOrdenarIngredientes(lista){
 // Ordem operacional solicitada para a distribuição; chaves canônicas evitam duplicações visuais.
 const TG_ORDEM_DISTRIBUICAO=['BAIA A1','BAIA A2','BAIA A3','BAIA A4','BAIA A5','PASTO A1','PASTO A2','PASTO B2','PASTO B1','BAIA B5','BAIA B4','BAIA B3','BAIA B2','BAIA B1','VINHACA','CASINHA CARLINHOS','BARRACAO','SEDE PIQUETE','PIQUETEAMENTO BAIXO','PIQUETEAMENTO ASFALTO','MOMBACA'];
 function tgOrdemChave(nome){return String(nome||'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().replace(/^([AB][1-5])$/,'BAIA $1').replace(/^SAO GUILERME /,'SAO GUILHERME ').replace(/^SAO GUILHERME (CIMA|ALTO)$/,'SAO GUILHERME ACIMA').replace(/^SAO GUILHERME (DE )?BAIXO$/,'SAO GUILHERME BAIXO').replace(/^AROREIRA /,'AROEIRA ').replace(/^SAO GUILHERME ALTO$/,'SAO GUILHERME ACIMA').replace(/^BAIXO CASINHA$/,'ABAIXO CASINHA').replace(/^AROEIRA CIMA$/,'AROEIRA ALTO').replace(/^SEDE$/,'SEDE PIQUETE').replace(/^PQT\.?\s+BAIXO$|^PIQ\.?\s+BAIXO$/,'PIQUETEAMENTO BAIXO').replace(/^PQT\.?\s+ASFALTO$|^PIQ\.?\s+ASFALTO$/,'PIQUETEAMENTO ASFALTO');}
-const TG_ORDEM_DISTRIBUICAO_SEMI=['PASTO A1 LD CONF','SAO GUILHERME ACIMA','SAO GUILHERME BAIXO','BELEI BAIXO','BELEI ALTO','CASINHA','DIRCE','ABAIXO CASINHA','AROEIRA MANGUEIRA','AROEIRA ALTO'];
+const TG_ORDEM_DISTRIBUICAO_SEMI=['PASTO A1 LD CONF','BELEI BAIXO','BELEI ALTO','CASINHA','DIRCE','ABAIXO CASINHA','AROEIRA ALTO','SAO GUILHERME ACIMA','SAO GUILHERME BAIXO','AROEIRA MANGUEIRA'];
 function tgOrdenarCurrais(lista){const m=new Map();for(const x of lista||[]){const k=tgOrdemChave(x[0]);if(!m.has(k))m.set(k,[x[0],Number(x[1])||0]);else m.get(k)[1]+=Number(x[1])||0;}return [...m.values()].filter(x=>tgSistema!=='SEMI'||TG_ORDEM_DISTRIBUICAO_SEMI.includes(tgOrdemChave(x[0]))).sort((a,b)=>{const ordem=tgSistema==='SEMI'?TG_ORDEM_DISTRIBUICAO_SEMI:TG_ORDEM_DISTRIBUICAO;const ia=ordem.indexOf(tgOrdemChave(a[0])),ib=ordem.indexOf(tgOrdemChave(b[0]));return (ia<0?999:ia)-(ib<0?999:ib)||String(a[0]).localeCompare(String(b[0]),'pt-BR');});}
 // Redistribuição local por curral: preservar os lançamentos confirmados e
 // repartir apenas o saldo do dia entre os tratos ainda não realizados.
@@ -6550,7 +6556,7 @@ async function tratosRender(){
   }catch(e){erro='FALHA AO SINCRONIZAR ZERO DA NOTA 2: '+String(e.message||e);}
  }
  // Classificação operacional validada para o módulo de TRATOS (não modifica cadastros no banco).
- const trSemiOficial=['PASTO A1 LD CONF','SAO GUILHERME ACIMA','SAO GUILHERME BAIXO','BELEI BAIXO','BELEI ALTO','CASINHA','DIRCE','ABAIXO CASINHA','AROEIRA MANGUEIRA','AROEIRA ALTO'];
+ const trSemiOficial=['PASTO A1 LD CONF','BELEI BAIXO','BELEI ALTO','CASINHA','DIRCE','ABAIXO CASINHA','AROEIRA ALTO','SAO GUILHERME ACIMA','SAO GUILHERME BAIXO','AROEIRA MANGUEIRA'];
  const trConfOficial=['BAIA A1','BAIA A2','BAIA A3','BAIA A4','BAIA A5','BAIA B1','BAIA B2','BAIA B3','BAIA B4','BAIA B5','CASINHA CARLINHOS','VINHACA','SEDE PIQUETE','SEDE','BARRACAO','PASTO A1','PASTO A2','PASTO B1','PASTO B2','MOMBACA','PIQUETEAMENTO ASFALTO','PIQUETEAMENTO BAIXO'];
  const trChaveLocal=n=>String(n||'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').replace(/^BAIXO CASINHA$/,'ABAIXO CASINHA').replace(/^SAO GUILHERME (ALTO|CIMA)$/,'SAO GUILHERME ACIMA').replace(/^PIQ\.?\s*ASFALTO$/,'PIQUETEAMENTO ASFALTO').replace(/^PIQ\.?\s*BAIXO$/,'PIQUETEAMENTO BAIXO');
  const trSistemaOficial=n=>trSemiOficial.includes(trChaveLocal(n))?'SEMI':trConfOficial.includes(trChaveLocal(n))?'CONFINAMENTO':null;
@@ -7826,6 +7832,10 @@ async function trCargaRender(){
   const cargasBase=[0,0,0,0];
   for(const rr of gradeNota2){if(rr.dataset.total===''||rr.querySelector('[data-tr-dieta]')?.checked===false)continue;
    rr.querySelectorAll('td[data-prev]').forEach((td,i)=>{if(i<4)cargasBase[i]+=Number(td.dataset.ajustado!==undefined?td.dataset.ajustado:td.dataset.prev)||0;});}
+  if(!registro&&sistema==='CONFINAMENTO'&&(todasCargas.data||[]).some(c=>Number(c.carga)===1)){
+    const oficiais=await trLocaisConfinamentoOficiais(data);
+    for(let j=1;j<4;j++)cargasBase[j]=oficiais.reduce((a,r)=>a+Number(r.divisao[j]||0),0);
+  }
   const cargasAjustadas=(registro||consultaConsolidada)?cargasBase.slice():trAbaterCargasSemNegativo(cargasBase,sobraConfirmada);
   for(const r of todasCargas.data||[]){if(/^[1-4]$/.test(String(r.carga)))cargasAjustadas[Number(r.carga)-1]=Number(r.previsto_kg)||0;}
   const previstoCargaAjustado=carga==='CONSOLIDADO'?cargasAjustadas.reduce((a,b)=>a+b,0):cargasAjustadas[Number(carga)-1]??0;
@@ -9782,6 +9792,10 @@ async function trImprimirEspelhoAdministrativo(sistemaSolicitado,diaSolicitado){
     for(const linha of rows){
       for(let j=0;j<4;j++)baseOficialCargas[j]+=Number(linha.pendente[j]||0);
     }
+    if(sistema==='CONFINAMENTO'&&cargas.some(c=>Number(c.carga)===1)){
+      const oficiais=await trLocaisConfinamentoOficiais(dia);
+      for(let j=1;j<4;j++)baseOficialCargas[j]=oficiais.reduce((a,r)=>a+Number(r.divisao[j]||0),0);
+    }
     if(typeof carregarDietasMS==='function')await carregarDietasMS();
     const dieta=(nutriCache.dietas||[]).find(x=>String(x.tipo||'').toUpperCase().includes(sistema==='SEMI'?'SEMI':'CONFINAMENTO')&&!String(x.tipo||'').toUpperCase().includes(sistema==='CONFINAMENTO'?'SEMI':'ZZZZ'));
     if(!dieta)throw Error('DIETA ATIVA NÃO ENCONTRADA PARA A PREVISÃO DE '+sistema);
@@ -9901,7 +9915,7 @@ async function trImprimirEspelhoAdministrativo(sistemaSolicitado,diaSolicitado){
   }
   html+='<tr class="total">'+td('TOTAL POR TRATO')+td(num(totalLiquido))+td('—')+[0,1,2,3].map(i=>td(num(totaisPrev[i]))+td(temReal[i]?num(totaisReal[i]):'—')).join('')+'</tr>';
   html+='</tbody></table><div class="info"><strong>CONCILIAÇÃO DO DIA:</strong> TOTAL BRUTO '+num(totalBruto)+' KG | NOTA 2 '+num(totalNota2)+' KG | PREVISTO LÍQUIDO NA GRADE '+num(totalLiquido)+' KG | REALIZADO '+num(totalReal)+' KG | FALTANTE '+num(totalSaldo)+' KG. PREV. POR TRATO EXIBE SOMENTE O QUE AINDA FALTA DISTRIBUIR.</div>';
-  html+='<div class="pagebreak"></div>'+cab+'<h2>CARREGAMENTO '+esc(sistema)+' — TOTAL POR INGREDIENTE E TOTAL GERAL</h2>'+resumoDescontosFicha+'<div class="info">PREVISÃO DE INGREDIENTES CALCULADA SOBRE OS QUATRO TRATOS DA GRADE ADMINISTRATIVA; REALIZADO CONFORME REGISTROS SALVOS NO SUPABASE. SOBRA DO VAGÃO ANTERIOR: '+num(await trConsultarSobraEntrada(dia,sistema))+' KG — ABATIDA APENAS DO CARREGAMENTO, NÃO DA DISTRIBUIÇÃO.</div>';
+  html+='<div class="pagebreak"></div>'+cab+'<h2>CARREGAMENTO '+esc(sistema)+' — TOTAL POR INGREDIENTE E TOTAL GERAL</h2>'+resumoDescontosFicha+'<div class="info">PREVISÃO DE INGREDIENTES CONFORME PUBLICAÇÃO OFICIAL E SALDOS PENDENTES; REALIZADO CONFORME REGISTROS SALVOS NO SUPABASE. SOBRA DO VAGÃO ANTERIOR: '+num(await trConsultarSobraEntrada(dia,sistema))+' KG — ABATIDA APENAS DO CARREGAMENTO, NÃO DA DISTRIBUIÇÃO.</div>';
   html+='<table><thead><tr><th rowspan="2">INGREDIENTE</th>'+'<th colspan="2">TOTAL INGREDIENTE</th>'+[1,2,3,4].map(i=>'<th colspan="2">CARGA '+i+'</th>').join('')+'</tr><tr>'+'<th>PREV.</th><th>REAL.</th>'+[1,2,3,4].map(()=>'<th>PREV.</th><th>REAL.</th>').join('')+'</tr></thead><tbody>';
   // Ordem operacional da ficha, com torta imediatamente após polpa.
   const ordem=['FARELO DE ARROZ','POLPA CITRICA','TORTA GORDA DE ALGODAO','NUCLEO','UREIA','MILHO','AGUA','SILAGEM'];

@@ -5317,11 +5317,28 @@ function tgProdFilaSobra(peso){
  tgProdFilaGravar(fila);tgHomOfflineStatus();if(navigator.onLine)tgProdSincronizar();
 }
 function tgProdNome(v){return String(v||'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/^BAIA /,'').trim();}
+function tgProdRecuperarNotas(){
+ const fila=tgProdFilaLer();
+ for(let j=0;j<localStorage.length;j++){
+  const k=localStorage.key(j);if(!k?.startsWith('homologacao_tratos_ficha_v1_'))continue;
+  let d;try{d=JSON.parse(localStorage.getItem(k));}catch(e){continue;}
+  for(const nota of Object.values(d?.notasSemi||{})){
+   const chave=nota.localizacao;if(!fila.some(x=>x.chave===chave))fila.push({chave,dia:nota.data_leitura,sistema:'SEMI',etapa:'nota_semi',nota,origem:k});
+  }
+ }
+ tgProdFilaGravar(fila);tgHomOfflineStatus();
+}
 async function tgProdEnviar(x){
  if(perfilLogado!=='TRATADOR'||typeof supa==='undefined')throw Error('LOGIN DO TRATADOR NECESSÁRIO');
  if(x.dia>tgHomDia())throw Error('DATA FUTURA');
  const fechado=await supa.from('tratos_fechamentos').select('sistema').eq('data_trato',x.dia).eq('sistema',x.sistema);
  if(fechado.error)throw fechado.error;if(fechado.data.length)throw Error('SISTEMA FECHADO');
+ if(x.etapa==='nota_semi'){
+  const p=x.nota;
+  const r=await supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',p.data_leitura).eq('sistema',p.sistema).eq('localizacao',p.localizacao);if(r.error)throw r.error;
+  if(r.data.length){if(r.data.length!==1||r.data[0].motivo!==p.motivo)throw Error('NOTA DIVERGENTE NO BANCO');return;}
+  const w=await supa.from('cocho_ajustes_previsao').insert(p);if(w.error)throw w.error;return;
+ }
  if(x.etapa==='sobra'){
   const r=await supa.from('tratos_ajustes_df').select('quantidade_kg').eq('data_referencia',x.dia).eq('sistema',x.sistema).eq('tipo','SOBRA_VAGAO');if(r.error)throw r.error;
   if(r.data.length){if(r.data.some(v=>Number(v.quantidade_kg)===x.peso))return;throw Error('SOBRA DIFERENTE NO BANCO');}
@@ -5366,12 +5383,14 @@ async function tgProdEnviar(x){
  throw Error('ETAPA DESCONHECIDA');
 }
 async function tgProdSincronizar(){
+ if(!tgProdEmCurso&&perfilLogado==='TRATADOR')tgProdRecuperarNotas();
  if(tgProdEmCurso||!navigator.onLine||!tgProdFilaLer().length){tgHomOfflineStatus();return;}
  tgProdEmCurso=true;tgProdUltimoErro='';tgHomOfflineStatus();
  try{
   for(const x of tgProdFilaLer()){
    try{
     await tgProdEnviar(x);
+    if(x.etapa==='nota_semi'&&x.origem){const d=JSON.parse(localStorage.getItem(x.origem)||'null');if(d?.notasSemi){for(const k of Object.keys(d.notasSemi))if(d.notasSemi[k].localizacao===x.chave)delete d.notasSemi[k];localStorage.setItem(x.origem,JSON.stringify(d));}}
     tgProdFilaGravar(tgProdFilaLer().filter(v=>v.chave!==x.chave));
    }catch(e){
     tgProdUltimoErro=String(e.message||e);
@@ -5627,17 +5646,15 @@ async function tgHomConfirmar(){
  const nota=document.getElementById('tgNotaSemi')?.value;
  if(!/^(?:-?[1-3]|0)$/.test(nota??'')){tgNotaAviso('SELECIONE A NOTA DE -3 A +3.','tgNotaSemi');return;}
  const dia=tgHomDia(),local=lista[i][0],horario=new Date().toISOString();
- tgNotaOcupada=true;const botao=document.querySelector('#tgHomTela button[onclick="tgHomConfirmar()"]');if(botao)botao.disabled=true;
- try{const q=await supa.from('cocho_ajustes_previsao').insert({data_leitura:dia,sistema:'CONTROLE',localizacao:'__NOTA_DISTRIB_SEMI__'+Date.now()+'_'+Math.floor(Math.random()*1000000),realizado_kg:0,previsao_automatica_kg:0,previsao_ajustada_kg:1,motivo:'NOTA_DISTRIB_SEMI:'+JSON.stringify({local,nota:Number(nota),peso,horario,trato:n,tratador:responsavel?.nome||null})});if(q.error)throw q.error;
- if(tgSistema!=='SEMI'||tgHomDia()!==dia||tgHomDistribuicaoSelecionada!=='SEMI|'+n)throw Error('TELA ALTERADA. RETORNE À DISTRIBUIÇÃO.');
- }catch(e){tgNotaAviso('NOTA NÃO CONFIRMADA: '+(e.message||e)+' — TENTE NOVAMENTE.');return;}finally{tgNotaOcupada=false;if(botao)botao.disabled=false;}
+ atual.notasSemi=atual.notasSemi||{};
+ atual.notasSemi[prefix+i]={data_leitura:dia,sistema:'CONTROLE',localizacao:'__NOTA_DISTRIB_SEMI__'+Date.now()+'_'+Math.floor(Math.random()*1000000),realizado_kg:0,previsao_automatica_kg:0,previsao_ajustada_kg:1,motivo:'NOTA_DISTRIB_SEMI:'+JSON.stringify({local,nota:Number(nota),peso,horario,trato:n,tratador:responsavel?.nome||null})};
  }
  atual.responsaveis=atual.responsaveis||{};atual.responsaveis[prefix+i]=responsavel?{id:responsavel.id,nome:responsavel.nome}:null;
  atual.registros[prefix+i]=peso;
  atual.horarios=atual.horarios||{};atual.horarios[prefix+i]=new Date().toISOString();
  if(fase==='ingredientes'&&tgHomLista(n,'ingredientes').length&&tgHomLista(n,'ingredientes').every((x,j)=>Object.prototype.hasOwnProperty.call(atual.registros,'I'+j)))atual.fase='aguardando_distribuicao';
  if(fase==='currais'&&tgHomLista(n,'currais').length&&tgHomLista(n,'currais').every((x,j)=>Object.prototype.hasOwnProperty.call(atual.registros,'C'+j)))atual.fase='concluido';
- localStorage.setItem('homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+n,JSON.stringify(atual));if(['aguardando_distribuicao','concluido'].includes(atual.fase))tgProdFilaAdicionar(n,atual);tgHomLog(fase==='ingredientes'?'INGREDIENTE_CONFIRMADO':'CURRAL_DISTRIBUIDO',{carregamento:n,item:lista[i]?.[0],peso_kg:peso,etapa:atual.fase});if(atual.fase==='concluido'){tgHomAtualizarOpcoes('');tgHomOfflineStatus();}if(atual.fase==='aguardando_distribuicao'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');}else if(atual.fase==='concluido'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';}tgHomRender();
+ try{localStorage.setItem('homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+n,JSON.stringify(atual));tgProdRecuperarNotas();}catch(e){tgNotaAviso('NÃO FOI POSSÍVEL SALVAR LOCALMENTE: '+(e.message||e));return;}if(['aguardando_distribuicao','concluido'].includes(atual.fase))tgProdFilaAdicionar(n,atual);tgHomLog(fase==='ingredientes'?'INGREDIENTE_CONFIRMADO':'CURRAL_DISTRIBUIDO',{carregamento:n,item:lista[i]?.[0],peso_kg:peso,etapa:atual.fase});if(atual.fase==='concluido'){tgHomAtualizarOpcoes('');tgHomOfflineStatus();}if(atual.fase==='aguardando_distribuicao'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');}else if(atual.fase==='concluido'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';}tgHomRender();
 }
 function tgHomBotaoReiniciar(){return '<button type="button" style="display:block;width:100%;margin-top:18px;background:#fff;color:#9a342a;border:1px solid #cda49f;border-radius:9px;padding:12px;font-weight:700" onclick="tgHomReiniciarTesteSistema()">LIBERAR CARREGAMENTOS PARA NOVO TESTE</button>';}
 function tgHomReiniciarTesteSistema(){

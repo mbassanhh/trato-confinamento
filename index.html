@@ -431,6 +431,15 @@ body.acesso-tratador #tratadorInicio{padding-top:30px}
 #visaoAbate .va-scroll .va-total td{white-space:nowrap!important;font-weight:800!important}
 #visaoAbate .va-scroll .va-total td:first-child{white-space:normal!important}
 </style>
+<style id="tg-meta-carregamento-3011">
+#tgHomTela .tg-meta-carga{margin-left:auto;text-align:right;color:#204d40;font-size:12px;font-weight:900;line-height:1.25;flex:0 0 auto}
+#tgHomTela .tg-meta-carga strong{display:block;color:#b92d21;font-size:26px;white-space:nowrap}
+#tgHomTela .tg-duplo-contador{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start;margin-bottom:17px}
+#tgHomTela .tg-duplo-contador .tg-contador-vagao{margin:0!important}
+#tgHomTela .tg-contador-insumo{color:#17365d;text-align:left;min-width:0;padding:0 3px}
+#tgHomTela .tg-contador-insumo .tg-contador-detalhe{color:#17365d!important}
+@media(max-width:480px){#tgHomTela .tg-meta-carga{font-size:10px}#tgHomTela .tg-meta-carga strong{font-size:21px}#tgHomTela .tg-duplo-contador .tg-contador-titulo{font-size:10px!important}#tgHomTela .tg-duplo-contador .tg-contador-detalhe{font-size:9px!important}}
+</style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script id="correcao-global-nota2-20261119">
 // Disponivel mesmo quando um script posterior falha na inicializacao.
@@ -5523,6 +5532,10 @@ function tgHomRender(){
   const i=lista.findIndex((x,j)=>!Object.prototype.hasOwnProperty.call(d.registros,prefix+j));
   const titulo=tgSistema+' — '+(fase==='ingredientes'?'CARREGAMENTO — INGREDIENTES':'DISTRIBUIÇÃO — CURRAIS');
   h='<div class="tg-step-heading"><span class="tg-step-tag">'+(fase==='ingredientes'?'ETAPA 01':'ETAPA 02')+'</span><h3>'+titulo+'</h3></div>';
+  if(fase==='ingredientes'){
+   const meta=lista.reduce((total,item)=>total+Number(item[1]||0),0);
+   h=h.replace('</h3></div>','</h3><div class="tg-meta-carga"><div>TOTAL DO CARREGAMENTO</div><strong>'+tgHomFmt(meta)+' KG</strong></div></div>');
+  }
   // Contador será exibido abaixo do campo de peso, não no topo.
 
   if(fase==='currais'||fase==='concluido')h+='<p class="tg-carga-resumo">'+tgHomEsc(tgHomTituloCarga(numero,d))+'</p>';
@@ -5530,7 +5543,7 @@ function tgHomRender(){
 
   if(i>=0&&['ingredientes','currais'].includes(fase)){
    const x=lista[i];
-   h+='<div class="tg-muted">'+(i+1)+' / '+lista.length+'</div><div class="tg-item-destaque">'+tgHomEsc(x[0])+'</div><div class="tg-amount" style="text-align:center">'+tgHomFmt(x[1])+' KG</div><label for="tgHomPeso">PESO REALIZADO (KG)</label><input id="tgHomPeso" type="number" inputmode="decimal" min="0" step="1" placeholder="INFORME O PESO" style="width:100%;padding:14px;font-size:22px;border:1px solid #bacac2;border-radius:9px;margin:9px 0">'+tgHomContador(numero,fase)+'<button type="button" style="width:100%;background:#315d4b;color:white" onclick="tgHomConfirmar()">CONFIRMAR E PRÓXIMO →</button>';
+   h+='<div class="tg-muted">'+(i+1)+' / '+lista.length+'</div><div class="tg-item-destaque">'+tgHomEsc(x[0])+'</div><div class="tg-amount" style="text-align:center">'+tgHomFmt(x[1])+' KG</div><label for="tgHomPeso">PESO REALIZADO (KG)</label><input id="tgHomPeso" type="number" inputmode="decimal" min="0" step="1" placeholder="INFORME O PESO" style="width:100%;padding:14px;font-size:22px;border:1px solid #bacac2;border-radius:9px;margin:9px 0">'+(fase==='ingredientes'?'<div class="tg-duplo-contador"><div class="tg-contador-insumo"><div class="tg-contador-titulo">RESTANTE — META DO INSUMO</div><div class="tg-contador-numero"><span id="tgSaldoInsumo">'+tgHomFmt(x[1])+'</span> <small>KG</small></div><div class="tg-contador-detalhe">META DO INSUMO MENOS CARREGADO</div></div>'+tgHomContador(numero,fase)+'</div>':tgHomContador(numero,fase))+'<button type="button" style="width:100%;background:#315d4b;color:white" onclick="tgHomConfirmar()">CONFIRMAR E PRÓXIMO →</button>';
    if(fase==='currais'&&i>0)h+='<button type="button" style="display:block;width:100%;margin-top:12px;background:#fff;color:#9a342a;border:1px solid #cda49f;border-radius:9px;padding:12px;font-weight:700" onclick="tgHomDescartarDistribuicaoTeste()">DESCARTAR DISTRIBUIÇÕES DE TESTE NÃO FINALIZADAS</button>';
  
   }else if(fase==='ingredientes'){
@@ -5544,6 +5557,13 @@ function tgHomRender(){
  if(tgHomModo==='carregamento'&&tgHomCargasConcluidas().length)h+='<button type="button" style="margin-top:14px" onclick="tgHomMostrarCargas()">VER TRATOS PARA DISTRIBUIR ('+tgHomCargasConcluidas().length+')</button>';
  if(perfilLogado!=='TRATADOR')h+=tgHomBotaoReiniciar();
  el.innerHTML=avisoFonte+h;
+ if(fase==='ingredientes'&&numero){
+  const campo=el.querySelector('#tgHomPeso'),saldo=el.querySelector('#tgSaldoInsumo');
+  const lista=tgHomLista(numero,'ingredientes');
+  const indice=lista.findIndex((x,j)=>!Object.prototype.hasOwnProperty.call(d.registros,'I'+j));
+  if(campo&&saldo&&indice>=0){const meta=Number(lista[indice][1]||0);campo.addEventListener('input',()=>{const valor=campo.valueAsNumber;saldo.textContent=tgHomFmt(meta-(Number.isFinite(valor)?valor:0));});}
+ }
+
  if(tgSistema==='SEMI'&&fase==='currais'&&perfilLogado==='TRATADOR'){
  const peso=el.querySelector('#tgHomPeso');if(peso){const label=el.querySelector('label[for="tgHomPeso"]');const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:1fr 105px;gap:10px;align-items:end';label.before(grid);const a=document.createElement('div');grid.append(a);a.append(label,peso);const b=document.createElement('div');b.innerHTML='<label for="tgNotaSemi" style="font-size:13px;font-weight:800">NOTA *</label><select id="tgNotaSemi" required style="width:100%;height:58px;margin:8px 0;font-size:24px"><option value="">—</option>'+[-3,-2,-1,0,1,2,3].map(n=>'<option value="'+n+'">'+(n>0?'+':'')+n+'</option>').join('')+'</select>';grid.append(b);}
  }

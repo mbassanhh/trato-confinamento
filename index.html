@@ -4756,6 +4756,9 @@ async function trLocaisConfinamentoOficiais(dia){
     else if(valoresRealizados.some(v=>v!=null)){
       // Atualizar somente saldo pendente usando os pesos da publicação oficial.
       const pesos=divisao.map((v,i)=>pendentes.includes(i)?v:0);
+      // Uma publicação completa com previsão pendente zero é uma decisão oficial.
+      // Não criar trato inexistente para absorver saldo matemático (ex.: PASTO B1).
+      if(!pesos.some(v=>v>0)&&completo){divisao.fill(0);locais.push({nome:r.__local,divisao,realizados:valoresRealizados});continue;}
       if(!pesos.some(v=>v>0)&&saldoOficial>0)pesos[pendentes[pendentes.length-1]]=1;
       const ativos=pendentes.filter(i=>pesos[i]>0), soma=pesos.reduce((a,b)=>a+b,0);
       divisao.fill(0); let restante=saldoOficial;

@@ -4103,7 +4103,7 @@ async function carregarEstoqueInsumos(){
   }
   const diasDesde=(a,b)=>Math.round((Date.parse(b+'T12:00:00Z')-Date.parse(a+'T12:00:00Z'))/86400000);
   const mediaDiaria=x=>{
-    if(x.nome==='VINHAÇA DE SORGO E MILHO')return trHojeISO()>='2026-11-27'?2500:trHojeISO()>='2026-11-23'?2000:(trHojeISO()>='2026-11-07'?1500:(trHojeISO()>='2026-10-28'?1000:500));
+    if(x.nome==='VINHAÇA DE SORGO E MILHO')return trHojeISO()>='2026-12-01'?4500:trHojeISO()>='2026-11-27'?2500:trHojeISO()>='2026-11-23'?2000:(trHojeISO()>='2026-11-07'?1500:(trHojeISO()>='2026-10-28'?1000:500));
     const registro=consumos7.get(x.nome);
     if(!registro)return 0;
     const dias=Math.max(1,diasDesde(registro.primeira,hojeEstoque));

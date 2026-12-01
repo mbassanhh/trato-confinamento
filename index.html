@@ -4990,7 +4990,7 @@ async function tgHomCarregarFicha(){
  if(!vigente())return;
  await tgHomRecuperarCarregamentosBanco();
  if(!vigente())return;
- tgMetasPendentes=!tgHomFicha||!!tgHomOfflineAviso||!!tgHomRecuperacaoErro;
+ tgMetasPendentes=!tgHomFicha||!!tgHomFichaErro||!!tgHomRecuperacaoErro||!!(tgHomOfflineAviso&&!/^PREVISÃO MANUAL OFICIAL APLICADA;|^TRATO 1 JÁ REGISTRADO — NOTA 2 PRESERVADA/.test(tgHomOfflineAviso));
  tgHomAtualizarOpcoes('');tgHomRender();
  }finally{if(solicitacao===tgFichaSolicitacao)for(const id of ['tgConf','tgSemi','tgCarga']){const e=document.getElementById(id);if(e)e.disabled=false;}}
 }
@@ -5134,6 +5134,13 @@ async function tgHomRecuperarCarregamentosBanco(){
   // A leitura é conservadora: nunca sobrescreve registros locais nem grava no banco.
   const realizados=await supa.from('tratos_realizados').select('localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia).eq('sistema',sistema);
   if(realizados.error)throw realizados.error;
+  const cfgBanco=await supa.from('tratos_configuracao_currais').select('localizacao,percentuais,recebe_dieta');
+  if(cfgBanco.error)throw cfgBanco.error;
+  const cfgPorNome=new Map((cfgBanco.data||[]).map(x=>[tgOrdemChave(x.localizacao),x]));
+  const dispensado=(nome,kg,n)=>{
+   const c=cfgPorNome.get(tgOrdemChave(nome));
+   return Number(kg)===0||(sistema==='CONFINAMENTO'&&c&&Array.isArray(c.percentuais)&&c.percentuais.length===4&&Number(c.percentuais[n-1])===0);
+  };
   for(const n of (sistema==='SEMI'?[1]:[1,2,3,4])){
    const local=tgHomDadosNumero(n);
    if(!['aguardando_distribuicao','currais','concluido'].includes(local.fase))continue;
@@ -5145,7 +5152,7 @@ async function tgHomRecuperarCarregamentosBanco(){
    const achados=plano.currais.map(([nome,previsto])=>{
     const correspondentes=(realizados.data||[]).filter(r=>tgProdNome(r.localizacao)===tgProdNome(nome)&&r[campo]!==null);
     if(correspondentes.length)return correspondentes;
-    return Math.abs(Number(previsto)||0)<0.00001?[{[campo]:0,_dispensado:true}]:[];
+    return dispensado(nome,previsto,n)?[{[campo]:0,_dispensado:true}]:[];
    });
    if(achados.some(a=>a.length>1))throw Error('DISTRIBUIÇÃO '+n+' DUPLICADA NO BANCO. NÃO REPITA.');
    const completos=achados.every(a=>a.length===1);
@@ -5201,7 +5208,7 @@ async function tgHomRecuperarCarregamentosBanco(){
    const campo='trato_'+n;
    const valores=plano.currais.map(([nome,kg])=>{
     const linhas=(realizados.data||[]).filter(r=>tgProdNome(r.localizacao)===tgProdNome(nome)&&r[campo]!==null&&r[campo]!==undefined);
-    if(linhas.length!==1)return Math.abs(Number(kg)||0)<0.00001?0:null;
+    if(linhas.length!==1)return linhas.length===0&&dispensado(nome,kg,n)?0:null;
     return Number(linhas[0][campo]);
    });
    if(valores.every(v=>v!==null&&Number.isFinite(v))){
@@ -5219,7 +5226,7 @@ async function tgHomRecuperarCarregamentosBanco(){
    const campo='trato_'+n;
    const lista=oficial?.currais||[];
    if(!lista.length||tgProdFilaLer().some(x=>x.dia===dia&&x.sistema===sistema&&Number(x.n)===n))continue;
-   const linhas=lista.map(([nome])=>(realizados.data||[]).filter(r=>tgProdNome(r.localizacao)===tgProdNome(nome)&&r[campo]!=null));
+   const linhas=lista.map(([nome,kg])=>{const a=(realizados.data||[]).filter(r=>tgProdNome(r.localizacao)===tgProdNome(nome)&&r[campo]!=null);return !a.length&&dispensado(nome,kg,n)?[{[campo]:0}]:a;});
    if(!linhas.every(a=>a.length===1&&Number.isFinite(Number(a[0][campo]))))continue;
    const plano=local.planoCongelado||oficial;
    const registros=Object.fromEntries(Object.entries(local.registros||{}).filter(([k])=>!/^C\d+$/.test(k)));

@@ -5093,10 +5093,11 @@ function tgHomPronto(n){return !tgAtualizandoMetas&&!tgMetasPendentes&&(tgSistem
 async function tgAtualizarMetas(){
  if(tgAtualizandoMetas||tgProdEmCurso||!tgSistema||!navigator.onLine||!document.getElementById('trGuiado')?.classList.contains('active'))return;
  if(tgProdFilaLer().some(x=>x.dia===tgHomDia()&&x.sistema===tgSistema&&x.etapa==='currais'))return;
+ const selecionada=document.getElementById('tgCarga')?.value;
  tgAtualizandoMetas=true;
  try{await tgHomCarregarFicha(); /* A consulta oficial já classifica avisos informativos e bloqueios reais. */}
  catch(e){tgMetasPendentes=true;tgHomFichaErro=String(e.message||e);}
- finally{tgAtualizandoMetas=false;tgHomAtualizarOpcoes();tgHomRender();}
+ finally{tgAtualizandoMetas=false;tgHomAtualizarOpcoes(selecionada);tgHomRender();}
 }
 
 function tgHomCongelarPlano(n,d){if(!d.planoCongelado){const p=tgHomPlanoDinamico(n);if(!p)return false;d.planoCongelado=JSON.parse(JSON.stringify(p));d.versaoDieta=tgHomFicha?.versaoDieta||null;d.congeladoEm=new Date().toISOString();}return true;}
@@ -5422,7 +5423,8 @@ async function tgProdSincronizar(){
  if(tgProdEmCurso||!navigator.onLine||!tgProdFilaLer().length){tgHomOfflineStatus();return;}
  tgProdEmCurso=true;tgProdUltimoErro='';tgHomOfflineStatus();let distribuicaoConfirmada=false;
  try{
-  for(const x of tgProdFilaLer()){
+  while(tgProdFilaLer().length){
+   const x=tgProdFilaLer()[0];
    try{
     await tgProdEnviar(x);
     if(x.etapa==='currais'&&x.dia===tgHomDia()&&x.sistema===tgSistema)distribuicaoConfirmada=true;
@@ -5435,7 +5437,7 @@ async function tgProdSincronizar(){
   }
  }finally{
   tgProdEmCurso=false;
-  if(distribuicaoConfirmada||tgMetasPendentes)await tgAtualizarMetas();
+  if(distribuicaoConfirmada||tgMetasPendentes){tgMetasPendentes=true;await tgAtualizarMetas();}
   tgHomOfflineStatus();
   if(tgSistema&&tgHomFicha&&!document.getElementById('tgHomPeso'))tgHomRender();
  }
@@ -5443,7 +5445,7 @@ async function tgProdSincronizar(){
 window.addEventListener('online',()=>{if(perfilLogado==='TRATADOR')tgProdSincronizar()});
 // Reconectar mesmo quando navigator.onLine permanece true após uma falha temporária.
 // Fila permanece no dispositivo até confirmação no Supabase.
-setInterval(()=>{if(perfilLogado!=='TRATADOR'||!navigator.onLine||tgProdEmCurso)return;if(tgProdFilaLer().length)void tgProdSincronizar();else if(tgMetasPendentes&&!document.getElementById('tgHomPeso'))void tgAtualizarMetas();},30000);
+setInterval(()=>{if(perfilLogado!=='TRATADOR'||!navigator.onLine||tgProdEmCurso)return;if(tgProdFilaLer().length)void tgProdSincronizar();else if(!document.getElementById('tgHomPeso')&&tgSistema&&(tgMetasPendentes||Array.from({length:tgSistema==='SEMI'?1:4},(_,i)=>i+1).some(n=>tgHomPlanoValido(n)&&tgHomDadosNumero(n).fase==='ingredientes'&&!tgHomPronto(n)&&n>1&&tgHomDadosNumero(n-1).fase==='concluido')))void tgAtualizarMetas();},30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&perfilLogado==='TRATADOR'&&navigator.onLine)tgProdSincronizar()});
 window.addEventListener('focus',async()=>{if(perfilLogado==='TRATADOR'&&navigator.onLine){await tgProdSincronizar();if(!document.getElementById('tgHomPeso'))await tgAtualizarMetas();}});
 
@@ -5581,7 +5583,7 @@ function tgHomRender(){
   h='<p style="color:#66746d;font-weight:700">'+(pendentes?'SELECIONE O CARREGAMENTO ACIMA PARA INICIAR.':'NÃO HÁ CARREGAMENTO NOVO DISPONÍVEL. VERIFIQUE OS LANÇAMENTOS SALVOS NO SUPABASE E ATUALIZE A PÁGIN.')+'</p>';
  }else if(fase==='ingredientes'&&!tgHomPronto(numero)&&!(Object.keys(d.registros||{}).length)){
   const anterior=numero-1;
-  h='<div class="tg-step-heading"><h3>CARREGAMENTO '+numero+' / TRATO '+numero+'</h3></div><p style="font-size:17px;color:#9a342a;font-weight:700">AGUARDANDO A DISTRIBUIÇÃO DO TRATO '+anterior+'.</p><p>A PREVISÃO DESTE CARREGAMENTO SERÁ RECALCULADA APÓS O TRATO ANTERIOR, PARA NÃO UTILIZAR PESOS DESATUALIZADOS.</p>';
+  h='<div class="tg-step-heading"><h3>CARREGAMENTO '+numero+' / TRATO '+numero+'</h3></div><p style="font-size:17px;color:#9a342a;font-weight:700">'+(tgAtualizandoMetas||tgMetasPendentes||tgProdFilaLer().some(x=>x.dia===tgHomDia()&&x.sistema===tgSistema&&x.etapa==='currais')?'AGUARDANDO SINCRONIZAÇÃO E ATUALIZAÇÃO DAS PREVISÕES.':'AGUARDANDO A DISTRIBUIÇÃO DO TRATO '+anterior+'.')+'</p><p>A PREVISÃO DESTE CARREGAMENTO SERÁ RECALCULADA APÓS O TRATO ANTERIOR, PARA NÃO UTILIZAR PESOS DESATUALIZADOS.</p>';
  }else{
   const lista=tgHomLista(numero,fase);
   const prefix=fase==='ingredientes'?'I':'C';
@@ -5691,7 +5693,7 @@ async function tgHomConfirmar(){
  atual.horarios=atual.horarios||{};atual.horarios[prefix+i]=new Date().toISOString();
  if(fase==='ingredientes'&&tgHomLista(n,'ingredientes').length&&tgHomLista(n,'ingredientes').every((x,j)=>Object.prototype.hasOwnProperty.call(atual.registros,'I'+j)))atual.fase='aguardando_distribuicao';
  if(fase==='currais'&&tgHomLista(n,'currais').length&&tgHomLista(n,'currais').every((x,j)=>Object.prototype.hasOwnProperty.call(atual.registros,'C'+j)))atual.fase='concluido';
- try{localStorage.setItem('homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+n,JSON.stringify(atual));tgProdRecuperarNotas();}catch(e){tgNotaAviso('NÃO FOI POSSÍVEL SALVAR LOCALMENTE: '+(e.message||e));return;}if(['aguardando_distribuicao','concluido'].includes(atual.fase))tgProdFilaAdicionar(n,atual);tgHomLog(fase==='ingredientes'?'INGREDIENTE_CONFIRMADO':'CURRAL_DISTRIBUIDO',{carregamento:n,item:lista[i]?.[0],peso_kg:peso,etapa:atual.fase});if(atual.fase==='concluido'){tgMetasPendentes=true;tgHomAtualizarOpcoes('');tgHomOfflineStatus();}if(atual.fase==='aguardando_distribuicao'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');}else if(atual.fase==='concluido'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';}tgHomRender();if(navigator.onLine)void tgProdSincronizar();
+ try{localStorage.setItem('homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+n,JSON.stringify(atual));tgProdRecuperarNotas();}catch(e){tgNotaAviso('NÃO FOI POSSÍVEL SALVAR LOCALMENTE: '+(e.message||e));return;}if(atual.fase==='concluido')tgMetasPendentes=true;if(['aguardando_distribuicao','concluido'].includes(atual.fase))tgProdFilaAdicionar(n,atual);tgHomLog(fase==='ingredientes'?'INGREDIENTE_CONFIRMADO':'CURRAL_DISTRIBUIDO',{carregamento:n,item:lista[i]?.[0],peso_kg:peso,etapa:atual.fase});if(atual.fase==='concluido'){tgMetasPendentes=true;tgHomAtualizarOpcoes('');tgHomOfflineStatus();}if(atual.fase==='aguardando_distribuicao'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');}else if(atual.fase==='concluido'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';}tgHomRender();if(navigator.onLine)void tgProdSincronizar();
 }
 function tgHomBotaoReiniciar(){return '<button type="button" style="display:block;width:100%;margin-top:18px;background:#fff;color:#9a342a;border:1px solid #cda49f;border-radius:9px;padding:12px;font-weight:700" onclick="tgHomReiniciarTesteSistema()">LIBERAR CARREGAMENTOS PARA NOVO TESTE</button>';}
 function tgHomReiniciarTesteSistema(){

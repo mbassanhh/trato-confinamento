@@ -4412,7 +4412,7 @@ async function aplicarAjusteMS(){
 
 const SUPA_URL="https://zswsyknzypheqblwnpih.supabase.co", SUPA_KEY="sb_publishable_RjmLrtFPaYK5lJiD30Uqqw_QbBm0BZg";
 const {createClient}=supabase;
-const supa=createClient(SUPA_URL,SUPA_KEY);
+const supa=createClient(SUPA_URL,SUPA_KEY,{global:{fetch:(input,init)=>fetch(input,{...init,cache:"no-store"})}});
 window.__cochoClienteAutenticado=supa;
 
 function nval(v){return v===null||v===undefined||v===''?0:Number(v)}
@@ -4970,7 +4970,7 @@ async function tgHomCarregarFicha(){
    if(cache&&cache.dia===dia&&cache.sistema===sistemaSolicitado&&cache.planos){
     if(!navigator.onLine){
      tgHomFicha=cache;tgHomFichaErro='';tgHomOfflineAviso='PREVISÃO SALVA NO DISPOSITIVO — SEM CONSULTA ATUALIZADA';
-    }else if(/^DESCONTO NOTA 2 INCOMPATÍVEL COM PRIMEIRO TRATO:/.test(tgHomFichaErro)){
+    }else if(!tgMetasPendentes&&!tgAtualizandoMetas&&/^DESCONTO NOTA 2 INCOMPATÍVEL COM PRIMEIRO TRATO:/.test(tgHomFichaErro)){
      // Após o primeiro trato, a grade administrativa pode refletir os realizados.
      // Nunca recalcular os descontos do trato 1 sobre essa grade modificada.
      // Reutilizar apenas a ficha congelada no dispositivo se o banco confirmar
@@ -4990,6 +4990,7 @@ async function tgHomCarregarFicha(){
  if(!vigente())return;
  await tgHomRecuperarCarregamentosBanco();
  if(!vigente())return;
+ tgMetasPendentes=!tgHomFicha||!!tgHomOfflineAviso||!!tgHomRecuperacaoErro;
  tgHomAtualizarOpcoes('');tgHomRender();
  }finally{if(solicitacao===tgFichaSolicitacao)for(const id of ['tgConf','tgSemi','tgCarga']){const e=document.getElementById(id);if(e)e.disabled=false;}}
 }
@@ -5087,7 +5088,16 @@ function tgHomLista(n,fase){
  }
  return lista;
 }
-function tgHomPronto(n){return tgSistema==='SEMI'||n===1||Array.from({length:n-1},(_,i)=>i+1).every(k=>tgHomDadosNumero(k).fase==='concluido');}
+let tgAtualizandoMetas=false,tgMetasPendentes=false;
+function tgHomPronto(n){return !tgAtualizandoMetas&&!tgMetasPendentes&&(tgSistema==='SEMI'||n===1||Array.from({length:n-1},(_,i)=>i+1).every(k=>tgHomDadosNumero(k).fase==='concluido'));}
+async function tgAtualizarMetas(){
+ if(tgAtualizandoMetas||tgProdEmCurso||!tgSistema||!navigator.onLine||!document.getElementById('trGuiado')?.classList.contains('active'))return;
+ if(tgProdFilaLer().some(x=>x.dia===tgHomDia()&&x.sistema===tgSistema&&x.etapa==='currais'))return;
+ tgAtualizandoMetas=true;
+ try{await tgHomCarregarFicha();tgMetasPendentes=!tgHomFicha||!!tgHomOfflineAviso||!!tgHomRecuperacaoErro;}
+ finally{tgAtualizandoMetas=false;tgHomRender();}
+}
+
 function tgHomCongelarPlano(n,d){if(!d.planoCongelado){const p=tgHomPlanoDinamico(n);if(!p)return false;d.planoCongelado=JSON.parse(JSON.stringify(p));d.versaoDieta=tgHomFicha?.versaoDieta||null;d.congeladoEm=new Date().toISOString();}return true;}
 function tgHomPlanoValido(n){const p=tgHomDadosNumero(n).planoCongelado||tgHomFicha?.planos?.[n];return !!(p&&p.ingredientes.length&&p.currais.length);}
 // HOMOLOGAÇÃO LOCAL: nenhuma chamada de gravação ao banco de produção.
@@ -5402,11 +5412,12 @@ async function tgProdEnviar(x){
 async function tgProdSincronizar(){
  if(!tgProdEmCurso&&perfilLogado==='TRATADOR')tgProdRecuperarNotas();
  if(tgProdEmCurso||!navigator.onLine||!tgProdFilaLer().length){tgHomOfflineStatus();return;}
- tgProdEmCurso=true;tgProdUltimoErro='';tgHomOfflineStatus();
+ tgProdEmCurso=true;tgProdUltimoErro='';tgHomOfflineStatus();let distribuicaoConfirmada=false;
  try{
   for(const x of tgProdFilaLer()){
    try{
     await tgProdEnviar(x);
+    if(x.etapa==='currais'&&x.dia===tgHomDia()&&x.sistema===tgSistema)distribuicaoConfirmada=true;
     if(x.etapa==='nota_semi'&&x.origem){const d=JSON.parse(localStorage.getItem(x.origem)||'null');if(d?.notasSemi){for(const k of Object.keys(d.notasSemi))if(d.notasSemi[k].localizacao===x.chave)delete d.notasSemi[k];localStorage.setItem(x.origem,JSON.stringify(d));}}
     tgProdFilaGravar(tgProdFilaLer().filter(v=>v.chave!==x.chave));
    }catch(e){
@@ -5416,6 +5427,7 @@ async function tgProdSincronizar(){
   }
  }finally{
   tgProdEmCurso=false;
+  if(distribuicaoConfirmada||tgMetasPendentes)await tgAtualizarMetas();
   tgHomOfflineStatus();
   if(tgSistema&&tgHomFicha&&!document.getElementById('tgHomPeso'))tgHomRender();
  }
@@ -5425,7 +5437,7 @@ window.addEventListener('online',()=>{if(perfilLogado==='TRATADOR')tgProdSincron
 // Fila permanece no dispositivo até confirmação no Supabase.
 setInterval(()=>{if(perfilLogado==='TRATADOR'&&navigator.onLine&&tgProdFilaLer().length&&!tgProdEmCurso)tgProdSincronizar()},30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&perfilLogado==='TRATADOR'&&navigator.onLine)tgProdSincronizar()});
-window.addEventListener('focus',()=>{if(perfilLogado==='TRATADOR'&&navigator.onLine)tgProdSincronizar()});
+window.addEventListener('focus',async()=>{if(perfilLogado==='TRATADOR'&&navigator.onLine){await tgProdSincronizar();if(!document.getElementById('tgHomPeso'))await tgAtualizarMetas();}});
 
 function tgHomDia(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');}
 function tgHomSobraKey(){return 'homologacao_sobra_vagao_v1_'+tgHomDia()+'_'+tgSistema;}
@@ -5606,7 +5618,7 @@ function tgHomRender(){
 
 }
 function tgHomRenderDistribuicao(n){tgHomRender();}
-function tgHomVoltarCarregamento(){tgHomModo='carregamento';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');tgHomRender();}
+async function tgHomVoltarCarregamento(){tgHomModo='carregamento';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');tgHomRender();if(navigator.onLine)await tgAtualizarMetas();}
 function tgHomSelecionarDistribuicao(n){
  if(!tgHomFicha||!tgHomCargasConcluidas().includes(n))return;
  if(!Number.isInteger(n)||n<1)return;
@@ -5671,7 +5683,7 @@ async function tgHomConfirmar(){
  atual.horarios=atual.horarios||{};atual.horarios[prefix+i]=new Date().toISOString();
  if(fase==='ingredientes'&&tgHomLista(n,'ingredientes').length&&tgHomLista(n,'ingredientes').every((x,j)=>Object.prototype.hasOwnProperty.call(atual.registros,'I'+j)))atual.fase='aguardando_distribuicao';
  if(fase==='currais'&&tgHomLista(n,'currais').length&&tgHomLista(n,'currais').every((x,j)=>Object.prototype.hasOwnProperty.call(atual.registros,'C'+j)))atual.fase='concluido';
- try{localStorage.setItem('homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+n,JSON.stringify(atual));tgProdRecuperarNotas();}catch(e){tgNotaAviso('NÃO FOI POSSÍVEL SALVAR LOCALMENTE: '+(e.message||e));return;}if(['aguardando_distribuicao','concluido'].includes(atual.fase))tgProdFilaAdicionar(n,atual);tgHomLog(fase==='ingredientes'?'INGREDIENTE_CONFIRMADO':'CURRAL_DISTRIBUIDO',{carregamento:n,item:lista[i]?.[0],peso_kg:peso,etapa:atual.fase});if(atual.fase==='concluido'){tgHomAtualizarOpcoes('');tgHomOfflineStatus();}if(atual.fase==='aguardando_distribuicao'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');}else if(atual.fase==='concluido'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';}tgHomRender();if(navigator.onLine)void tgProdSincronizar();
+ try{localStorage.setItem('homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+n,JSON.stringify(atual));tgProdRecuperarNotas();}catch(e){tgNotaAviso('NÃO FOI POSSÍVEL SALVAR LOCALMENTE: '+(e.message||e));return;}if(['aguardando_distribuicao','concluido'].includes(atual.fase))tgProdFilaAdicionar(n,atual);tgHomLog(fase==='ingredientes'?'INGREDIENTE_CONFIRMADO':'CURRAL_DISTRIBUIDO',{carregamento:n,item:lista[i]?.[0],peso_kg:peso,etapa:atual.fase});if(atual.fase==='concluido'){tgMetasPendentes=true;tgHomAtualizarOpcoes('');tgHomOfflineStatus();}if(atual.fase==='aguardando_distribuicao'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');}else if(atual.fase==='concluido'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';}tgHomRender();if(navigator.onLine)void tgProdSincronizar();
 }
 function tgHomBotaoReiniciar(){return '<button type="button" style="display:block;width:100%;margin-top:18px;background:#fff;color:#9a342a;border:1px solid #cda49f;border-radius:9px;padding:12px;font-weight:700" onclick="tgHomReiniciarTesteSistema()">LIBERAR CARREGAMENTOS PARA NOVO TESTE</button>';}
 function tgHomReiniciarTesteSistema(){

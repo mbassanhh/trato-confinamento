@@ -8521,11 +8521,19 @@ function dieselRelatorioDados(){
   const primeiraMes=noMes.length?noMes[0]:null;
   const indicePrimeira=primeiraMes?h.findIndex(x=>x.data===primeiraMes.data&&x.valor===primeiraMes.valor):-1;
   const baseMes=indicePrimeira>0?h[indicePrimeira-1]:null;
-  const horas=ultimaMes&&baseMes&&ultimaMes.valor>=baseMes.valor?ultimaMes.valor-baseMes.valor:
-    (noMes.length>=2&&ultimaMes.valor>=primeiraMes.valor?ultimaMes.valor-primeiraMes.valor:null);
+  const veiculo=/^(AMAROK|F1000|MB1620|MB1621|S10|SAVEIRO)/.test(String(m.nome).toUpperCase().replace(/\s+/g,''));
+  const serie=(baseMes?[baseMes,...noMes]:noMes).filter(x=>x.valor>0);
+  let horas=serie.length>=2?0:null, alerta='';
+  for(let i=1;i<serie.length;i++){
+   const dias=Math.max(1,(Date.parse(serie[i].data)-Date.parse(serie[i-1].data))/86400000);
+   const delta=serie[i].valor-serie[i-1].valor;
+   if(delta<0||(!veiculo&&delta>24*dias)){horas=null;alerta='LEITURAS INCONSISTENTES: '+serie[i-1].valor+' → '+serie[i].valor;break;}
+   horas+=delta;
+  }
+  if(horas===null&&!alerta)alerta='SEM DUAS LEITURAS POSITIVAS VÁLIDAS';
   const total=soma(interno)+soma(externo);
   const faturamentos=dieselFaturamentos.filter(f=>String(f.maquina_id)===String(m.id)&&String(f.data_servico).startsWith(mes));
-  return {id:m.id,faturamento:faturamentos.length?faturamentos.reduce((a,f)=>a+Number(f.valor||0),0):null,nome:m.nome,horas,interno:soma(interno),externo:soma(externo),litros:total,custo:custo(interno)+custo(externo),manut,base:m.consumo_base_l_h};
+  return {id:m.id,faturamento:faturamentos.length?faturamentos.reduce((a,f)=>a+Number(f.valor||0),0):null,nome:m.nome,horas,veiculo,alerta,interno:soma(interno),externo:soma(externo),litros:total,custo:custo(interno)+custo(externo),manut,base:m.consumo_base_l_h};
  });
  return {mes,mov,por,entradas:mov.filter(x=>x.tipo==='ENTRADA').reduce((a,x)=>a+Number(x.litros),0),
  saidas:mov.filter(x=>x.tipo==='ABASTECIMENTO_INTERNO_RESUMO'||(x.tipo==='ABASTECIMENTO_INTERNO'&&!x.maquina)).reduce((a,x)=>a+Number(x.litros),0)};
@@ -8618,8 +8626,10 @@ function dieselRender(){
  dieselRenderFaturamentos();
  const r=dieselRelatorioDados(),saldo=Number(dieselEstoque.saldo_atual_l);
  dieselEl('diesel_kpis').innerHTML='<div class="kpi"><small>ESTOQUE INTERNO</small><strong>'+dieselN(saldo)+' L</strong></div><div class="kpi"><small>ENTRADAS NO MÊS</small><strong>'+dieselN(r.entradas)+' L</strong></div><div class="kpi"><small>SAÍDAS INTERNAS NO MÊS</small><strong>'+dieselN(r.saidas)+' L</strong></div><div class="kpi"><small>CONTADOR BASE IMPORTADO</small><strong>'+dieselN(dieselEstoque.contador_base)+'</strong></div>';
- const corpo=r.por.map(x=>'<tr><td>'+dieselEsc(x.nome)+'</td><td>'+(x.horas===null?'—':dieselN(x.horas))+'</td><td>'+dieselN(x.interno)+'</td><td>'+dieselN(x.externo)+'</td><td>'+(x.horas>0?dieselN(x.litros/x.horas):'—')+'</td><td>'+(x.horas>0?dieselR(x.custo/x.horas):'—')+'</td><td>'+(x.base==null?'—':dieselN(x.base))+'</td><td>'+dieselR(x.custo)+'</td><td>'+dieselR(x.manut)+'</td><td>'+dieselR(x.custo+x.manut)+'</td><td>'+(x.faturamento===null?'—':dieselR(x.faturamento))+'</td><td>'+(x.faturamento===null?'—':dieselR(x.faturamento-x.custo-x.manut))+'</td></tr>').join('');
- dieselEl('diesel_relatorio').innerHTML='<div style="overflow-x:auto"><table><thead><tr><th>MÁQUINA</th><th>HORAS/KM*</th><th>DIESEL INTERNO (L)</th><th>DIESEL EXTERNO (L)</th><th>L/H*</th><th>R$/H*</th><th>BASE L/H</th><th>CUSTO DIESEL</th><th>MANUTENÇÕES</th><th>GASTO MÁQUINA</th><th>FATURADO (R$)</th><th>RESULTADO (R$)</th></tr></thead><tbody>'+corpo+'</tbody></table></div><p class="notice">* Horas/km acumulados entre leituras válidas, incluindo a primeira leitura do mês e sua leitura anterior quando disponível. Sem leitura anterior, usa somente intervalos comprovados dentro do mês. L/h e R$/h são estimativas com base nos abastecimentos do período. Não mistura horímetro com quilometragem.</p>';
+ const corpo=r.por.map(x=>'<tr><td>'+dieselEsc(x.nome)+'</td><td>'+(x.horas===null?'<span title="'+dieselEsc(x.alerta)+'">'+(x.alerta.startsWith('LEITURAS')?'REVISAR':'—')+'</span>':dieselN(x.horas)+(x.veiculo?' km':' h'))+'</td><td>'+dieselN(x.interno)+'</td><td>'+dieselN(x.externo)+'</td><td>'+(x.horas>0&&x.litros>0?dieselN(x.veiculo?x.horas/x.litros:x.litros/x.horas)+(x.veiculo?' km/L':' L/h'):'—')+'</td><td>'+(x.horas>0?dieselR(x.custo/x.horas)+(x.veiculo?'/km':'/h'):'—')+'</td><td>'+(x.base==null?'—':dieselN(x.base)+(x.veiculo?' km/L':' L/h'))+'</td><td>'+dieselR(x.custo)+'</td><td>'+dieselR(x.manut)+'</td><td>'+dieselR(x.custo+x.manut)+'</td><td>'+(x.faturamento===null?'—':dieselR(x.faturamento))+'</td><td>'+(x.faturamento===null?'—':dieselR(x.faturamento-x.custo-x.manut))+'</td></tr>').join('');
+ const t=r.por.reduce((a,x)=>({interno:a.interno+x.interno,externo:a.externo+x.externo,custo:a.custo+x.custo,manut:a.manut+x.manut,fat:a.fat+(x.faturamento??0),resultado:a.resultado+(x.faturamento===null?0:x.faturamento-x.custo-x.manut)}),{interno:0,externo:0,custo:0,manut:0,fat:0,resultado:0});
+ const rodape='<tfoot><tr style="font-weight:800;background:#eaf0ec"><td>TOTAL</td><td>—</td><td>'+dieselN(t.interno)+'</td><td>'+dieselN(t.externo)+'</td><td>—</td><td>—</td><td>—</td><td>'+dieselR(t.custo)+'</td><td>'+dieselR(t.manut)+'</td><td>'+dieselR(t.custo+t.manut)+'</td><td>'+dieselR(t.fat)+'</td><td>'+dieselR(t.resultado)+'</td></tr></tfoot>';
+ dieselEl('diesel_relatorio').innerHTML='<div style="overflow-x:auto"><table><thead><tr><th>MÁQUINA</th><th>HORAS/KM*</th><th>DIESEL INTERNO (L)</th><th>DIESEL EXTERNO (L)</th><th>CONSUMO*</th><th>CUSTO UNIT.*</th><th>BASE</th><th>CUSTO DIESEL</th><th>MANUTENÇÕES</th><th>GASTO MÁQUINA</th><th>FATURADO (R$)</th><th>RESULTADO (R$)</th></tr></thead><tbody>'+corpo+'</tbody>'+rodape+'</table></div><p class="notice">* Horas/km acumulados entre leituras válidas, incluindo a primeira leitura do mês e sua leitura anterior quando disponível. Sem leitura anterior, usa somente intervalos comprovados dentro do mês. Consumo estimado: L/h para tratores e km/L para veículos. REVISAR indica leitura incompatível; — indica dados insuficientes. Resultado total soma apenas máquinas com faturamento informado.</p>';
  dieselEl('diesel_historico').innerHTML='<div style="overflow-x:auto"><table><thead><tr><th>DATA</th><th>TIPO</th><th>MÁQUINA</th><th>LITROS</th><th>PREÇO/L</th><th>HORÍMETRO/KM</th><th>OBSERVAÇÃO</th></tr></thead><tbody>'+[...dieselMovimentos,...DIESEL_HISTORICO_PLANILHA.movimentos].sort((a,b)=>String(b.data_movimento).localeCompare(String(a.data_movimento))).slice(0,200).map(x=>'<tr><td>'+dieselData(x.data_movimento)+'</td><td>'+dieselEsc(x.tipo.replaceAll('_',' '))+'</td><td>'+dieselEsc(x.maquina||dieselNome(x.maquina_id))+'</td><td>'+dieselN(x.litros)+'</td><td>'+(x.preco_litro==null?'—':dieselR(x.preco_litro))+'</td><td>'+(x.horimetro_km==null?'—':dieselN(x.horimetro_km))+'</td><td>'+dieselEsc(x.observacao)+'</td></tr>').join('')+'</tbody></table></div>';
 }
 function dieselGerarPDFHistorico(){

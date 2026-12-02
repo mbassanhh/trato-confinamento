@@ -2052,7 +2052,7 @@ body{background:#f4f8f7}
     <div class="panel" id="estoqueInsumosPanel">
       
       <div class="section-head"><div><h2>Estoque de insumos — GERAL - INSUMOS</h2><p>Entradas, consumo automático dos carregamentos (incluindo 3% de perda) e saldo disponível.</p></div><button class="btn" type="button" onclick="event.preventDefault();event.stopPropagation();carregarEstoqueInsumos();return false;">RECARREGAR SALDOS</button></div>
-      <div style="margin:12px 0 18px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px;border:1px solid #a9c8a9;background:#f0f9f0;border-radius:8px"><button class="btn" type="button" style="background:#18733c;color:white;font-weight:700;font-size:15px;padding:12px 20px" onclick="imprimirInsumosEmUso()">🖨 IMPRIMIR INSUMOS ATIVOS</button><span style="font-size:13px">Imprime apenas os insumos com saldo positivo e consumo registrado.</span></div>
+      <div style="margin:12px 0 18px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px;border:1px solid #a9c8a9;background:#f0f9f0;border-radius:8px"><button class="btn" type="button" style="background:#18733c;color:white;font-weight:700;font-size:15px;padding:12px 20px" onclick="imprimirInsumosEmUso()">🖨 IMPRIMIR INSUMOS ATIVOS</button><span style="font-size:13px">Imprime os ingredientes das dietas vigentes e a vinhaça do Posto Kafé.</span></div>
       <div id="estoqueInsumosKpis" class="kpis"></div>
       <div id="estoqueInsumosTabela"><div class="empty">Carregando estoque...</div></div>
       <div class="section-head" style="margin-top:22px"><div><h3>REGISTRAR MOVIMENTAÇÃO MANUAL</h3><p>Use apenas para compras ou correções de inventário. O consumo dos tratos é automático.</p></div></div>
@@ -4023,27 +4023,34 @@ let estoqueInsumosCache=[];
 const estoqueNomeCanonico = nome => ['CANA IN NATURA PICADA','SILAGEM DE CANA'].includes(String(nome||'').trim().toUpperCase()) ? 'SILAGEM DE CANA' : String(nome||'');
 const estoqueFmt=v=>Number(v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:3});
 function estoqueEscape(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function imprimirInsumosEmUso(){
+async function imprimirInsumosEmUso(){
  const tabela=document.querySelector('#estoqueInsumosTabela table');
  if(!tabela){alert('CARREGUE O ESTOQUE ANTES DE IMPRIMIR.');return;}
- const linhas=[...tabela.querySelectorAll('tbody tr')].filter(tr=>{
-   const cols=tr.querySelectorAll('td');
-   if(cols.length<7)return false;
-   const nome=cols[0].textContent.trim().toUpperCase();
-   // Apenas insumos efetivamente consumidos: evita silos de reserva e água.
-   if(nome==='ÁGUA')return false; // SILOS COM CONSUMO E SALDO POSITIVO DEVEM SER IMPRESSOS.
-   const texto=cols[3].textContent.trim().replace(/\./g,'').replace(',','.');
-   const saldo=cols[4].textContent.trim().replace(/\./g,'').replace(',','.');
-   return Number(texto)>0 && Number(saldo)>0;
- });
- if(!linhas.length){alert('NÃO HÁ INSUMOS ATIVOS COM SALDO E CONSUMO REGISTRADOS.');return;}
+ // Seleção pela composição vigente, não pelo cadastro geral.
+ const janela=window.open('','_blank');
+ if(!janela){alert('PERMITA POP-UPS PARA IMPRIMIR OS INSUMOS.');return;}
+ try{
+ const [d,v,i]=await Promise.all([
+  supa.from('nutri_dietas').select('id,ativo').eq('ativo',true),
+  supa.from('nutri_dieta_versoes').select('id,dieta_id,versao').eq('status','ATIVA'),
+  supa.from('nutri_insumos').select('id,nome,ativo')
+ ]);
+ for(const q of [d,v,i])if(q.error)throw q.error;
+ const ids=new Set((d.data||[]).map(x=>String(x.id))), latest=new Map();
+ for(const x of v.data||[]){const k=String(x.dieta_id);if(ids.has(k)&&(!latest.has(k)||Number(x.versao)>Number(latest.get(k).versao)))latest.set(k,x);}
+ if(!latest.size)throw new Error('Nenhuma dieta vigente encontrada.');
+ const it=await supa.from('nutri_dieta_itens').select('insumo_id,batida_kg').in('versao_id',[...latest.values()].map(x=>x.id));
+ if(it.error)throw it.error;
+ const usados=new Set((it.data||[]).filter(x=>Number(x.batida_kg)>0).map(x=>String(x.insumo_id)));
+ const nomes=new Set((i.data||[]).filter(x=>x.ativo===true&&(usados.has(String(x.id))||x.nome==='VINHAÇA DE SORGO E MILHO')).map(x=>x.nome.trim().toUpperCase()));
+ const linhas=[...tabela.querySelectorAll('tbody tr')].filter(tr=>tr.querySelectorAll('td').length===7&&nomes.has((tr.querySelector('td b')?.textContent||'').trim().toUpperCase()));
+ if(!linhas.length)throw new Error('Nenhum insumo em uso encontrado na tabela de estoque.');
  const cabecalho=[...tabela.querySelectorAll('thead th')].map(th=>'<th>'+th.textContent+'</th>').join('');
  const corpo=linhas.map(tr=>'<tr>'+[...tr.querySelectorAll('td')].map(td=>'<td>'+td.textContent.trim().replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</td>').join('')+'</tr>').join('');
  const data=new Date().toLocaleDateString('pt-BR');
- const html='<!doctype html><html lang="pt-BR"><head><meta charset="UTF-8"><title>INSUMOS ATIVOS</title><style>@page{size:A4 landscape;margin:12mm}body{font-family:Arial,sans-serif;color:#111}h2{margin:0 0 5px;font-size:17px}p{margin:0 0 15px;font-size:11px}table{width:100%;border-collapse:collapse;font-size:10px}th,td{border:1px solid #aaa;padding:7px 5px;text-align:right}th:first-child,td:first-child{text-align:left}th{background:#e8edf0}tr:nth-child(even){background:#f6f7f8}footer{margin-top:16px;font-size:10px;font-style:italic}@media print{button{display:none}}</style></head><body><h2>FAZENDA NOVA ESPERANÇA — INSUMOS ATIVOS</h2><p>POSIÇÃO DO ESTOQUE: '+data+' | SOMENTE INSUMOS COM SALDO POSITIVO E CONSUMO REGISTRADO</p><table><thead><tr>'+cabecalho+'</tr></thead><tbody>'+corpo+'</tbody></table><footer>FAZENDA NOVA ESPERANÇA</footer><script>window.onload=()=>window.print();<\/script></body></html>';
- const janela=window.open('','_blank');
- if(!janela){alert('PERMITA POP-UPS PARA IMPRIMIR OS INSUMOS.');return;}
+ const html='<!doctype html><html lang="pt-BR"><head><meta charset="UTF-8"><title>INSUMOS ATIVOS</title><style>@page{size:A4 landscape;margin:12mm}body{font-family:Arial,sans-serif;color:#111}h2{margin:0 0 5px;font-size:17px}p{margin:0 0 15px;font-size:11px}table{width:100%;border-collapse:collapse;font-size:10px}th,td{border:1px solid #aaa;padding:7px 5px;text-align:right}th:first-child,td:first-child{text-align:left}th{background:#e8edf0}tr:nth-child(even){background:#f6f7f8}footer{margin-top:16px;font-size:10px;font-style:italic}@media print{button{display:none}}</style></head><body><h2>FAZENDA NOVA ESPERANÇA — INSUMOS ATIVOS</h2><p>POSIÇÃO DO ESTOQUE: '+data+' | INSUMOS DAS DIETAS VIGENTES E POSTO KAFÉ</p><table><thead><tr>'+cabecalho+'</tr></thead><tbody>'+corpo+'</tbody></table><footer>FAZENDA NOVA ESPERANÇA</footer><script>window.onload=()=>window.print();<\/script></body></html>';
  janela.document.open();janela.document.write(html);janela.document.close();
+ }catch(e){janela.close();alert('ERRO NA IMPRESSÃO: '+String(e.message||e));}
 }
 
 // CONSULTA ISOLADA: apenas leitura de baixas já gravadas. Não gera consumo nem modifica saldos.

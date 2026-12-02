@@ -4086,6 +4086,17 @@ async function consultarConsumoMensalInsumos(){
  }catch(e){out.innerHTML='<div class="notice">NÃO FOI POSSÍVEL CONSULTAR O CONSUMO: '+estoqueEscape(String(e.message||e))+'</div>';}
 }
 (function(){const iniciar=()=>{const c=document.getElementById('consumoMensalMes');if(c&&!c.value){const d=new Date();c.value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');consultarConsumoMensalInsumos();}};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',iniciar);else iniciar();})();
+async function estoqueMovimentosCompletos(){
+ const dados=[];let ultimo=null;
+ while(true){
+  let q=supa.from('nutri_estoque_movimentos').select('*').order('id',{ascending:false}).limit(500);
+  if(ultimo!==null)q=q.lt('id',ultimo);
+  const r=await q;if(r.error)return r;
+  const lote=r.data||[];dados.push(...lote);if(!lote.length)break;
+  ultimo=lote[lote.length-1].id;
+ }
+ return {data:dados,error:null};
+}
 async function carregarEstoqueInsumos(){
  const tabela=$('estoqueInsumosTabela');if(!tabela)return;
  tabela.innerHTML='<div class="notice">CONSULTANDO ESTOQUE...</div>';
@@ -4094,7 +4105,7 @@ async function carregarEstoqueInsumos(){
    supa.from('nutri_estoque_abertura').select('insumo_id,saldo_inicial_kg'),
    supa.from('nutri_estoque_abertura_pendente').select('nome,saldo_inicial_kg'),
    supa.from('nutri_insumos').select('id,nome,ativo,valor_ton').order('nome'),
-   supa.from('nutri_estoque_movimentos').select('*').order('id',{ascending:false}).limit(1000),
+   estoqueMovimentosCompletos(),
    supa.from('nutri_dieta_versoes').select('dieta_id,versao,status,total_mn').eq('dieta_id',1).eq('status','ATIVA').limit(1),
    supa.from('tratos_carregamentos').select('data_trato,tratos_carregamento_ingredientes(insumo_id,carregado_kg)').order('data_trato',{ascending:false}).limit(1000),
    supa.from('nutri_estoque_custo_medio').select('insumo_id,custo_medio_ton,saldo_kg')

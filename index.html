@@ -1158,7 +1158,7 @@ async function consumoReprocessarHistorico(){
  if(!el)return;
  const original=el.value;
  try{
-  for(const dia of ['2026-11-19','2026-11-20','2026-11-21','2026-11-22']){
+  for(const dia of ['2026-11-19','2026-11-20','2026-11-21','2026-11-22','2026-11-30','2026-12-01']){
    if(st)st.textContent='PROCESSANDO '+dia+' — APENAS DADOS COMPLETOS...';const vis=document.getElementById('consumo_reprocessamento_visivel');if(vis)vis.textContent='PROCESSANDO '+dia+'...';
    await consumoReconciliarPendentesDia(dia);
   }
@@ -1179,7 +1179,7 @@ async function consumoAutoAposTrato(dia){
  const existentes=new Set((hist.data||[]).map(chave));
  const novos=r.data.filter(x=>{
   const si=consumoDataNorm(x.sistema),local=consumoDataNorm(x.localizacao);
-  const exigidos=si.includes('SEMI')?[1]:/^BAIA [AB][1-5]$/.test(local)?[1,2,3,4]:[1,4];
+  const exigidos=si.includes('SEMI')?[1]:local==='PASTO A1 LD CONF'?[2]:/^BAIA [AB][1-5]$/.test(local)?[1,2,3,4]:[1,4];
   return exigidos.every(n=>x['trato_'+n]!==null&&x['trato_'+n]!==undefined);
  }).map(x=>({data_referencia:dia,localizacao:x.localizacao,indicador:'CONSUMO_KG',valor:[1,2,3,4].reduce((v,n)=>v+Number(x['trato_'+n]??0),0),origem:'SISTEMA'})).filter(x=>!existentes.has(chave(x)));
  if(novos.length){
@@ -1194,7 +1194,7 @@ async function consumoAutoAposTrato(dia){
  // Processar cada localidade fechada de forma independente; uma pendência não bloqueia as demais.
  const fechados=r.data.filter(x=>{
   const si=consumoDataNorm(x.sistema),local=consumoDataNorm(x.localizacao);
-  const exigidos=si.includes('SEMI')?[1]:/^BAIA [AB][1-5]$/.test(local)?[1,2,3,4]:[1,4];
+  const exigidos=si.includes('SEMI')?[1]:local==='PASTO A1 LD CONF'?[2]:/^BAIA [AB][1-5]$/.test(local)?[1,2,3,4]:[1,4];
   return exigidos.every(n=>x['trato_'+n]!==null&&x['trato_'+n]!==undefined);
  });
  window.__consumoFechados=new Set(fechados.map(x=>consumoDataNorm(x.localizacao).replace(/^([AB][1-5])$/,'BAIA $1')));
@@ -1216,8 +1216,8 @@ async function consumoGravarDia(){
   if(window.__consumoFechados&&!window.__consumoFechados.has(consumoDataNorm(x.local)))continue;
   // MN realizado é dado do trato e não depende da disponibilidade de peso vivo.
   registros.push({data_referencia:dia,localizacao:x.local,indicador:'CONSUMO_KG',valor:x.kg,origem:'SISTEMA'});
-  if(q>0&&p>0&&x.ms>0){
-   registros.push({data_referencia:dia,localizacao:x.local,indicador:'PERCENTUAL_PV_MS',valor:x.kg*x.ms/(q*p),origem:'SISTEMA'});
+  if(x.kg===0||(q>0&&p>0&&x.ms>0)){
+   registros.push({data_referencia:dia,localizacao:x.local,indicador:'PERCENTUAL_PV_MS',valor:x.kg===0?0:x.kg*x.ms/(q*p),origem:'SISTEMA'});
   }else pendentes.push(x.local);
  }
 
@@ -1257,7 +1257,7 @@ async function consumoRecuperarPendenciasAutomaticamente(){
   if(h.error)throw h.error;
   const ultima=h.data?.[0]?.data_referencia;
   const limite=typeof trHojeISO==='function'?trHojeISO():new Date().toISOString().slice(0,10);
-  const t=await supa.from('tratos_realizados').select('data_trato').gt('data_trato',ultima||'2026-11-18').lt('data_trato',limite).order('data_trato',{ascending:true}).limit(1000);
+  const t=await supa.from('tratos_realizados').select('data_trato').gte('data_trato','2026-11-30').lt('data_trato',limite).order('data_trato',{ascending:true}).limit(1000);
   if(t.error)throw t.error;
   const dias=[...new Set((t.data||[]).map(x=>x.data_trato))];
   for(const dia of dias){
@@ -1383,17 +1383,24 @@ async function consumoHistoricoRender(){
   const canonLocal=x=>consumoNorm(x).replace(/^([AB])0?([1-5])$/,'BAIA $1$2').replace(/^CONF ([AB])0?([1-5])$/,'BAIA $1$2');
   const finPorDia=new Map();
   for(const f of msRows){if(!f.fechado)continue;const key=f.data_trato+'|'+canonLocal(f.localizacao);if(!finPorDia.has(key))finPorDia.set(key,f);}
+  const lotacaoSemiMS=new Map();
+  for(let start=0;start<100000;start+=1000){
+   const q=await supa.from('semi_leituras_cocho').select('data_leitura,localizacao,quantidade_bois').order('data_leitura',{ascending:true}).range(start,start+999);
+   if(q.error)throw q.error;
+   for(const l of q.data||[])if(Number(l.quantidade_bois)>0)lotacaoSemiMS.set(l.data_leitura+'|'+canonLocal(l.localizacao),Number(l.quantidade_bois));
+   if((q.data||[]).length<1000)break;
+  }
   const kgConferidos=new Map();
   for(const t of trHistorico){
    const local=canonLocal(t.localizacao),si=consumoNorm(t.sistema);
-   const exigidos=si.includes('SEMI')?[1]:/^BAIA [AB][1-5]$/.test(local)?[1,2,3,4]:[1,4];
+   const exigidos=si.includes('SEMI')?[1]:local==='PASTO A1 LD CONF'?[2]:/^BAIA [AB][1-5]$/.test(local)?[1,2,3,4]:[1,4];
    if(!exigidos.every(i=>t['trato_'+i]!==null&&t['trato_'+i]!==undefined&&t['trato_'+i]!==''))continue;
    const kg=[1,2,3,4].reduce((v,i)=>v+(Number(t['trato_'+i])||0),0);
    const key=t.data_trato+'|'+local+'|'+si;kgConferidos.set(key,(kgConferidos.get(key)||0)+kg);
   }
   for(const [key,kg] of kgConferidos){
    const [dia,local,si]=key.split('|');const comp=compSistema.get(dia+'|'+si);
-   const fin=finPorDia.get(dia+'|'+local);const n=Number(fin?.quantidade_animais);
+   const fin=finPorDia.get(dia+'|'+local);const n=Number(fin?.quantidade_animais)||(si.includes('SEMI')?lotacaoSemiMS.get(dia+'|'+local):0);
    if(!(comp?.mn>0&&comp.ms>0&&n>0))continue;
    msPorDiaConferido.set(local+'|'+dia,{ms:kg*comp.ms/comp.mn,animais:n});
   }
@@ -1422,6 +1429,14 @@ async function consumoHistoricoRender(){
    if(!msPorDiaConferido.has(key))msLeituraPorDia.set(key,{ms:valor*Number(l.quantidade_bois),animais:Number(l.quantidade_bois)});
   }
   for(const [key,val] of msLeituraPorDia)if(!msPorDiaConferido.has(key))msPorDiaConferido.set(key,val);
+  // Zero efetivamente realizado prevalece sobre a referência da leitura.
+  for(const [key,kg] of kgConferidos){
+   if(kg!==0)continue;
+   const [dia,local]=key.split('|');
+   const k=local+'|'+dia;
+   const n=msPorDiaConferido.get(k)?.animais||msLeituraPorDia.get(k)?.animais||Number(finPorDia.get(dia+'|'+local)?.quantidade_animais)||1;
+   msPorDiaConferido.set(k,{ms:0,animais:n});
+  }
   let msDados=[...msPorDiaConferido].filter(([,x])=>x.animais>0)
    .map(([key,x])=>({localizacao:key.split('|')[0],data_referencia:key.split('|')[1],indicador:'MS_CAB_DIA',valor:x.ms/x.animais}));
   const dates=[...new Set(dadosPVConfiaveis.map(x=>x.data_referencia))].sort().reverse();
@@ -2087,7 +2102,7 @@ body{background:#f4f8f7}
     </div>
   </section>
 
-<section id="tratosCadastro" class="page admin-only"><div class="panel"><div class="section-head"><div><h2>DISTRIBUIÇÃO DIÁRIA DE TRATOS</h2><p>LANÇAMENTO TRATO A TRATO — PADRÃO DA PLANILHA</p></div><span class="tag">ETAPA 20 — CARREGAMENTO E CONFERÊNCIA</span></div><div class="grid" style="margin-bottom:6px"><div class="field"><label>DATA DA DISTRIBUIÇÃO</label><input id="tr_data" type="date" onchange="trSelecionarDataDistribuicao()"></div></div><div class="notice">CURRAIS DO CONFINAMENTO E SEMI: CONFIGURAÇÃO DO MANEJO EXISTENTE. TOTAL DO DIA ANTERIOR: SUPABASE. PREVISÕES POR TRATO: PERCENTUAIS DO MANEJO (20/30/30/20 OU CONFIGURADO); CONFINAMENTO ESPECIAL: DOIS TRATOS CONFORME MANEJO. SEMICONFINAMENTO: UM TRATO, 100% NO TRATO 1. APENAS REAL É EDITÁVEL.</div><button type="button" onclick="trAbrirConfiguracaoTratos()" style="margin:8px;padding:8px 14px;border-radius:7px">⚙ CONFIGURAÇÃO DE TRATOS</button><div id="tr_db_aviso" class="notice">AGUARDANDO CONSULTA AO BANCO.</div><div id="tr_resumo_previsoes" aria-live="polite" style="margin:10px 0 12px"></div><div class="table-wrap"><table class="tratos-compacta" style="width:100%;min-width:0;font-size:10px;table-layout:fixed"><thead><tr><th>COM DIETA</th><th>CURRAL</th><th>DIAS</th><th>TOTAL</th><th>BOIS</th><th>TRATO 1</th><th>REAL</th><th>TRATO 2</th><th>REAL</th><th>TRATO 3</th><th>REAL</th><th>TRATO 4</th><th>REAL</th><th title="SALDO APÓS DESCONTO DA NOTA 2 NO PRIMEIRO TRATO">SALDO PENDENTE*</th><th>REALIZADO</th><th>DESVIO</th><th>DESVIO %</th></tr></thead><tbody id="tr_grade_body"></tbody><tfoot id="tr_grade_total"></tfoot></table></div><div class="form-actions"><button class="btn primary" onclick="tratosSalvarDistribuicao()">SALVAR DISTRIBUIÇÃO</button></div><div class="notice">REAL POR TRATO: GRAVADO NO SUPABASE POR DATA E LOCALIDADE. LANÇAMENTOS PARCIAIS SÃO PRESERVADOS. SALDO DO DIA É REDISTRIBUÍDO ENTRE OS TRATOS RESTANTES. DADOS JÁ SALVOS FICAM BLOQUEADOS.</div></div><div class="panel" id="tr_carga_painel"><div class="section-head"><div><h2>CARREGAMENTO — INGREDIENTES E CONFERÊNCIA</h2><p>DESVIOS POR INGREDIENTE, GERAL E DIFERENÇA CARREGADO × DISTRIBUÍDO</p></div></div>
+<section id="tratosCadastro" class="page admin-only"><div class="panel"><div class="section-head"><div><h2>DISTRIBUIÇÃO DIÁRIA DE TRATOS</h2><p>LANÇAMENTO TRATO A TRATO — PADRÃO DA PLANILHA</p></div><span class="tag">ETAPA 20 — CARREGAMENTO E CONFERÊNCIA</span></div><div class="grid" style="margin-bottom:6px"><div class="field"><label>DATA DA DISTRIBUIÇÃO</label><input id="tr_data" type="date" onchange="trSelecionarDataDistribuicao()"></div></div><div class="notice">CURRAIS DO CONFINAMENTO E SEMI: CONFIGURAÇÃO DO MANEJO EXISTENTE. TOTAL DO DIA ANTERIOR: SUPABASE. PREVISÕES POR TRATO: PERCENTUAIS DO MANEJO (20/30/30/20 OU CONFIGURADO); CONFINAMENTO ESPECIAL: DOIS TRATOS CONFORME MANEJO. SEMICONFINAMENTO: UM TRATO, 100% NO TRATO 1. APENAS REAL É EDITÁVEL.</div><button type="button" onclick="trAbrirConfiguracaoTratos()" style="margin:8px;padding:8px 14px;border-radius:7px">⚙ CONFIGURAÇÃO DE TRATOS</button><div id="tr_db_aviso" class="notice">AGUARDANDO CONSULTA AO BANCO.</div><div id="tr_resumo_previsoes" aria-live="polite" style="margin:10px 0 12px"></div><div class="table-wrap"><table class="tratos-compacta" style="width:100%;min-width:0;font-size:10px;table-layout:fixed"><thead><tr><th>COM DIETA</th><th>CURRAL</th><th>NOTA</th><th>DIAS</th><th>TOTAL</th><th>BOIS</th><th>TRATO 1</th><th>REAL</th><th>TRATO 2</th><th>REAL</th><th>TRATO 3</th><th>REAL</th><th>TRATO 4</th><th>REAL</th><th title="SALDO APÓS DESCONTO DA NOTA 2 NO PRIMEIRO TRATO">SALDO PENDENTE*</th><th>REALIZADO</th><th>DESVIO</th><th>DESVIO %</th></tr></thead><tbody id="tr_grade_body"></tbody><tfoot id="tr_grade_total"></tfoot></table></div><div class="form-actions"><button class="btn primary" onclick="tratosSalvarDistribuicao()">SALVAR DISTRIBUIÇÃO</button></div><div class="notice">REAL POR TRATO: GRAVADO NO SUPABASE POR DATA E LOCALIDADE. LANÇAMENTOS PARCIAIS SÃO PRESERVADOS. SALDO DO DIA É REDISTRIBUÍDO ENTRE OS TRATOS RESTANTES. DADOS JÁ SALVOS FICAM BLOQUEADOS.</div></div><div class="panel" id="tr_carga_painel"><div class="section-head"><div><h2>CARREGAMENTO — INGREDIENTES E CONFERÊNCIA</h2><p>DESVIOS POR INGREDIENTE, GERAL E DIFERENÇA CARREGADO × DISTRIBUÍDO</p></div></div>
 <div class="grid tr-carga-cabecalho" style="margin-bottom:10px"><div class="field"><label>DATA DO CARREGAMENTO — SELECIONE O DIA A LANÇAR</label><input id="tr_carga_data" type="date" onchange="trCargaRender()"></div><div class="field"><label>SISTEMA</label><select id="tr_carga_sistema" onchange="trCargaRender()"><option value="CONFINAMENTO">CONFINAMENTO</option><option value="SEMI">SEMICONFINAMENTO</option></select></div><div class="field"><label>CARREGAMENTO / TRATO</label><select id="tr_carga_num" onchange="trCargaRender()"><option value="1">1º CARREGAMENTO / TRATO 1</option><option value="2">2º CARREGAMENTO / TRATO 2</option><option value="3">3º CARREGAMENTO / TRATO 3</option><option value="4">4º CARREGAMENTO / TRATO 4</option></select></div></div>
 <div class="notice" id="tr_carga_aviso">SELECIONE A DATA E A CARGA. O PREVISTO POR INGREDIENTE USA A DIETA ATIVA COMO REFERÊNCIA; INFORME A QUANTIDADE REAL CARREGADA.</div>
 <div class="notice" id="tr_carga_data_destaque" style="font-size:15px;font-weight:800;border:2px solid #64748b;padding:12px;margin:10px 0">CONFIRMANDO DATA DO CARREGAMENTO...</div><input id="tr_carga_total_previsto" type="hidden" value="0"><input id="tr_carga_bruto" type="hidden" value="0"><input id="tr_carga_sobra" type="hidden" value="0"><span id="tr_carga_sobra_origem" hidden></span><div class="notice" id="tr_carga_conciliacao"></div><div id="tr_carga_itens"></div><div id="tr_carga_resumo"></div>
@@ -6468,6 +6483,7 @@ async function tratosRender(){
  const data=trData(),date=new Date(data+'T12:00:00');date.setDate(date.getDate()-1);
  const anterior=date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0')+'-'+String(date.getDate()).padStart(2,'0');
  const aviso=document.getElementById('tr_db_aviso');if(aviso)aviso.textContent='CONSULTANDO DADOS NO SUPABASE...';
+ const notasDia=new Map();
  let registros=[],erro='',cadastrado=new Map(),ativosPorLocal=new Map(),confPorCodigoCarregado=new Map(),leiturasCarregadas=new Map(),animaisAtivosDias=[];
  try{
   if(typeof supa==='undefined')throw Error('CONEXÃO SUPABASE NÃO DISPONÍVEL');
@@ -6496,6 +6512,8 @@ async function tratosRender(){
   const atuaisSemi=await supa.from('semi_leituras_cocho').select('localizacao,data_leitura,total_realizado,quantidade_bois,total_previsto,nota').eq('data_leitura',data);
   if(atuaisSemi.error)throw atuaisSemi.error;
   for(const x of atuaisSemi.data||[])leiturasSemiPorNome.set(trNormNome(x.localizacao),x);
+  for(const c of conf.data||[]){const l=leituras.get(String(c.id));if(l?.nota!=null)notasDia.set('CONFINAMENTO|'+trNormNome(c.codigo),Number(l.nota));}
+  for(const l of atuaisSemi.data||[]){if(l.nota!=null)notasDia.set('SEMI|'+trNormNome(l.localizacao),Number(l.nota));}
   const hoje=new Date(),dataHoje=hoje.getFullYear()+'-'+String(hoje.getMonth()+1).padStart(2,'0')+'-'+String(hoje.getDate()).padStart(2,'0');
   // Uma contagem atual não representa o estoque histórico de outra data.
   const atuais=ativosPorLocal;
@@ -6824,8 +6842,10 @@ async function tratosRender(){
   // Os demais tratos mantêm seus valores originais, sem redistribuição.
   if(p&&zeroNota2)p[0]=0;
   const ultimoAnterior=salvos.find(x=>x.data<data&&chaveCadastro(x.local)===chaveCadastro(local));
+  const notaDia=notasDia.get(db.sistema+'|'+trNormNome(local));
+  const notaHtml=Number.isInteger(notaDia)&&Math.abs(notaDia)<=3?'<span title="NOTA DE LEITURA DO DIA" style="font-weight:700;font-size:11px;color:'+['#24834b','#b38a12','#d97706','#c62828'][Math.abs(notaDia)]+'">'+(notaDia>0?'+':'')+notaDia+'</span>':'';
   const total=baseDiaAnterior===null?'—':trFmt(baseDiaAnterior),bois=db.bois==null?'—':trFmt(db.bois),dias=db.dias==null?'—':trFmt(db.dias);
-  let h='<tr style="'+separador+'" data-pct="'+trEsc(pct.join(','))+'" data-sistema="'+trEsc(r.sistema||db.sistema)+'" title="'+trEsc(ultimoAnterior?'ÚLTIMO REALIZADO: '+ultimoAnterior.data+' — '+ultimoAnterior.v.map((v,i)=>v!==''?'TRATO '+(i+1)+': '+v+' KG':'').filter(Boolean).join(' | '):'SEM REALIZADO ANTERIOR')+'" data-local="'+trEsc(local)+'" data-total="'+trEsc(baseDiaAnterior??'')+'"><td style="text-align:center"><input type="checkbox" data-tr-dieta checked onchange="trGradeSelecionar(this)" aria-label="COM DIETA"></td><td title="'+trEsc(db.sistema)+'"><b>'+trEsc(local)+'</b>'+'</td><td>'+dias+'</td><td data-c="total">'+total+' <button type="button" class="tr-edit-prev" onclick="trGradeEditar(this)" title="EDITAR PREVISÃO" aria-label="EDITAR PREVISÃO">✎</button></td><td>'+bois+'</td>';
+  let h='<tr style="'+separador+'" data-pct="'+trEsc(pct.join(','))+'" data-sistema="'+trEsc(r.sistema||db.sistema)+'" title="'+trEsc(ultimoAnterior?'ÚLTIMO REALIZADO: '+ultimoAnterior.data+' — '+ultimoAnterior.v.map((v,i)=>v!==''?'TRATO '+(i+1)+': '+v+' KG':'').filter(Boolean).join(' | '):'SEM REALIZADO ANTERIOR')+'" data-local="'+trEsc(local)+'" data-total="'+trEsc(baseDiaAnterior??'')+'"><td style="text-align:center"><input type="checkbox" data-tr-dieta checked onchange="trGradeSelecionar(this)" aria-label="COM DIETA"></td><td title="'+trEsc(db.sistema)+'"><b>'+trEsc(local)+'</b></td><td class="tr-nota-dia">'+(notaHtml||'—')+'</td><td>'+dias+'</td><td data-c="total">'+total+' <button type="button" class="tr-edit-prev" onclick="trGradeEditar(this)" title="EDITAR PREVISÃO" aria-label="EDITAR PREVISÃO">✎</button></td><td>'+bois+'</td>';
   for(let i=0;i<4;i++)h+='<td data-prev="'+trEsc(p?.[i]??'')+'">'+(p===null?'—':trFmt(p[i]))+'</td>'+(indicesAtivos.includes(i)?trInput('v',i,r.v?.[i]!==undefined&&r.v?.[i]!==''?r.v[i]:'').replace('<input ','<input '+(sistemaFechado?'disabled title="SISTEMA FECHADO NO SUPABASE" ':r.v?.[i]!==undefined&&r.v?.[i]!==''?'disabled title="TRATO JÁ SALVO" ':'') ):'<td style="text-align:center;color:#889">—</td>');
   return h+'<td data-c="ajuste">—</td><td data-c="realizado">—</td><td data-c="desvio">—</td><td data-c="pct">—</td></tr>';
  }).join('');
@@ -6870,7 +6890,7 @@ async function tratosRender(){
   if(validas){
    const atual=Object.fromEntries(rowsOficiais.map(r=>[r.dataset.sistema+'|'+trNormNome(r.dataset.local),{
     total:Number(r.dataset.total),comDieta:r.querySelector('[data-tr-dieta]')?.checked!==false,
-    bois:trN(r.children[4]?.textContent)}]));
+    bois:trN(r.children[5]?.textContent)}]));
    const publicado=trGradeEstado();
    const anterior=Object.values(publicado).filter(x=>x&&x.__oficial&&x.__sistema&&x.__local);
    const diferente=anterior.length!==rowsOficiais.length||anterior.some(x=>{
@@ -6941,8 +6961,14 @@ function trCalc(){
   });
   // Se não existir trato pendente com percentual, sinalizar em vez de ocultar kg.
   // Saldo sem trato parametrizado permanece como desvio, nunca vira meta.
-  pendentes.forEach(i=>{const td=celulas[i];if(td){const valor=previstosAjustados[i];td.textContent=trFmt(valor);td.dataset.ajustado=String(valor);td.title='PREVISÃO AJUSTADA PELO SALDO | ORIGINAL: '+trFmt(Number(r.p[i]))+' KG';}});
-  realizados.forEach(i=>{const td=celulas[i];if(td){td.textContent='—';td.title='TRATO JÁ REALIZADO NESTA DATA';td.dataset.ajustado='0';}});
+  pendentes.forEach(i=>{const td=celulas[i];if(td){const valor=previstosAjustados[i];td.textContent=trFmt(valor);td.dataset.ajustado=String(valor);td.dataset.exibido=String(valor);td.title='PREVISÃO AJUSTADA PELO SALDO | ORIGINAL: '+trFmt(Number(r.p[i]))+' KG';}});
+  realizados.forEach(i=>{const td=celulas[i];if(td){
+   const st=trGradeEstado()[trNormNome(tr.dataset.local)]||{};
+   const anterior=st.__previsao_exibida?.[i]??(Number(st.__tratos_ajustados?.[i])>0?st.__tratos_ajustados[i]:undefined);
+   const n=td.dataset.exibido??td.dataset.ajustado??anterior??r.p[i];
+   td.dataset.exibido=String(n??'');td.textContent=n===''||n==null?'—':trFmt(Number(n));
+   td.title='PREVISÃO DO TRATO REALIZADO (CONSULTA)';td.dataset.ajustado='0';
+  }});
   if(saldoDistribuir>0&&saldo!==null&&saldo>0){tr.title='ATENÇÃO: SOBRA DE '+trFmt(saldo)+' KG SEM TRATO PENDENTE';}
   const set=(k,v)=>{const el=tr.querySelector('[data-c="'+k+'"]');if(el)el.textContent=v};
   const historico=trData()<trHojeISO();
@@ -6956,10 +6982,10 @@ function trCalc(){
   const el=tr.querySelector('[data-c="pct"]');if(el){el.style.color='';el.style.background='';if(pctDes!==null)trCorDesvio(el,pctDes)}
   if(totalPrev!==null)sumPrev+=totalPrev;
   sumReal+=realizado;if(saldo!==null)sumSaldo+=saldo;
-  const b=tr.children[4]?.textContent;if(b&&b!=='—')sumBois+=trN(b);
+  const b=tr.children[5]?.textContent;if(b&&b!=='—')sumBois+=trN(b);
   if(!complete||totalPrev===null)allComplete=false;
  });
- const vals=['TOTAL','','',trFmt(sumPrev),trFmt(sumBois)];
+ const vals=['TOTAL','','','',trFmt(sumPrev),trFmt(sumBois)];
  for(let i=0;i<4;i++){vals.push('—');vals.push(trFmt(rows.reduce((a,tr)=>a+trN(trRead(tr).v[i]),0)))}
  vals.push(trFmt(sumSaldo),trFmt(sumReal),allComplete?trFmt(sumReal-sumPrev):'PARCIAL',allComplete&&sumPrev?trFmt((sumReal-sumPrev)/sumPrev*100)+'%':'—');
  // RESUMO DE PREVISÕES: a mesma grade oficial usada pelo administrativo,
@@ -7045,7 +7071,7 @@ window.trFichaSnapshot=async function(sistema,dia){
  trCalc();
  const rows=[...document.querySelectorAll('#tr_grade_body tr')].filter(tr=>trNormNome(tr.dataset.sistema)===trNormNome(sistema)&&tr.dataset.total!==''&&tr.querySelector('[data-tr-dieta]')?.checked!==false);
  if(!rows.length)throw Error('NENHUM CURRAL COM PREVISÃO PARA '+sistema+' EM '+dia);
- return rows.map(tr=>({local:tr.dataset.local,total:Number(tr.dataset.total),bois:trN(tr.children[4]?.textContent),tratos:[...tr.querySelectorAll('td[data-prev]')].map(td=>Number(td.dataset.ajustado!==undefined?td.dataset.ajustado:td.dataset.prev)||0)}));
+ return rows.map(tr=>({local:tr.dataset.local,total:Number(tr.dataset.total),bois:trN(tr.children[5]?.textContent),tratos:[...tr.querySelectorAll('td[data-prev]')].map(td=>Number(td.dataset.ajustado!==undefined?td.dataset.ajustado:td.dataset.prev)||0)}));
 };
 
 function trAbrirJanelaImpressao(){
@@ -7148,7 +7174,7 @@ async function trPublicarGradeOficial(dia){
   const anterior=trGradeEstado()[k]||{};
   const divisaoOficial=[...row.querySelectorAll('td[data-prev]')].map(td=>Number(td.dataset.ajustado!==undefined?td.dataset.ajustado:td.dataset.prev));
   if(sistema==='CONFINAMENTO'&&(divisaoOficial.length!==4||divisaoOficial.some(v=>!Number.isFinite(v))))throw Error('NÃO É POSSÍVEL PUBLICAR: QUATRO PREVISÕES AUSENTES EM '+local);
-  registros[k]={...anterior,__oficial:true,__local:local,__sistema:sistema,__bois:trN(row.children[4]?.textContent),__dias:trN(row.children[2]?.textContent),total:Number(row.dataset.total),__tratos_ajustados:divisaoOficial,comDieta:row.querySelector('[data-tr-dieta]')?.checked!==false};
+  registros[k]={...anterior,__oficial:true,__local:local,__sistema:sistema,__bois:trN(row.children[5]?.textContent),__dias:trN(row.children[3]?.textContent),total:Number(row.dataset.total),__tratos_ajustados:divisaoOficial,__previsao_exibida:[...row.querySelectorAll('td[data-prev]')].map(td=>td.dataset.exibido??td.dataset.prev),comDieta:row.querySelector('[data-tr-dieta]')?.checked!==false};
  }
  // Publicação em uma única INSERÇÃO, sem UPDATE/DELETE e sem pacote parcial.
  // O registro mais recente por ID é a única versão oficial desta data.
@@ -9807,8 +9833,8 @@ async function trImprimirEspelhoAdministrativo(sistemaSolicitado,diaSolicitado){
     const previstoLiquido=previstos.reduce((a,x)=>a+Number(x.dataset.ajustado!==undefined?x.dataset.ajustado:x.dataset.prev||0),0);
     const pendente=previstos.map((x,i)=>realizado[i]!==null?0:Number(x.dataset.ajustado!==undefined?x.dataset.ajustado:x.dataset.prev||0));
     const saldo=pendente.reduce((a,b)=>a+b,0);
-    return {local:r.dataset.local,total:bruto,bois:Number(r.children[4]?.textContent||0),
-      previsto:previstos.map((x,i)=>realizado[i]!==null?'—':num(pendente[i])),
+    return {local:r.dataset.local,total:bruto,bois:Number(r.children[5]?.textContent||0),
+      previsto:previstos.map((x,i)=>realizado[i]!==null?(x.dataset.exibido===''?'—':num(Number(x.dataset.exibido??x.dataset.prev))):num(pendente[i])),
       realizado:realizado.map(v=>v===null?'—':num(v)),
       bruto,liquido:realSomado+saldo,realSomado,saldo,nota2:Number(r.dataset.nota2Impressao||0),
       pendente};
@@ -9921,13 +9947,13 @@ async function trImprimirEspelhoAdministrativo(sistemaSolicitado,diaSolicitado){
     const nota2DaGrade=(nota2Q.data||[]).filter(x=>x.desconto_selecionado===true).reduce((a,x)=>a+Number(x.quantidade_kg||0),0);
     if(Math.abs(descontosFicha.nota2-nota2DaGrade)>.01)window.__trFichaAvisoNota2Consultas={dia,sistema,resumo:descontosFicha.nota2,grade:nota2DaGrade};
   }
-  const estilo='@page{size:A4 landscape;margin:3mm}*{box-sizing:border-box}body{font:14px Arial;color:#172027;margin:0}h2{text-align:center;border:1px solid #555;padding:4px;margin:4px 0;font-size:20px}table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:14px}thead{display:table-header-group}tr{break-inside:avoid;page-break-inside:avoid}th,td{border:1px solid #999;padding:3px 0;text-align:center;line-height:1.15;overflow-wrap:normal;white-space:nowrap;font-variant-numeric:tabular-nums}th:first-child,td:first-child{text-align:left;width:15%;white-space:normal;font-weight:700;padding-left:2px}th{background:#e9eeeb;font-size:12px}.head{display:flex;align-items:center;gap:7px}.head img{width:32px;height:32px;object-fit:contain}.head strong{font-size:18px}.pagebreak{break-before:page;page-break-before:always}.info{margin:4px 0;padding:3px;background:#f1f5f2;font-size:13px}.total{font-weight:bold;background:#edf1ee;font-size:14px}@media print{button{display:none}}';
+  const estilo='@page{size:A4 landscape;margin:3mm}table.ficha-distrib tbody td:nth-child(2n+5),table.ficha-carga tbody td:nth-child(2n+3){font-weight:700}*{box-sizing:border-box}body{font:14px Arial;color:#172027;margin:0}h2{text-align:center;border:1px solid #555;padding:4px;margin:4px 0;font-size:20px}table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:14px}thead{display:table-header-group}tr{break-inside:avoid;page-break-inside:avoid}th,td{border:1px solid #999;padding:3px 0;text-align:center;line-height:1.15;overflow-wrap:normal;white-space:nowrap;font-variant-numeric:tabular-nums}th:first-child,td:first-child{text-align:left;width:15%;white-space:normal;font-weight:700;padding-left:2px}th{background:#e9eeeb;font-size:12px}.head{display:flex;align-items:center;gap:7px}.head img{width:32px;height:32px;object-fit:contain}.head strong{font-size:18px}.pagebreak{break-before:page;page-break-before:always}.info{margin:4px 0;padding:3px;background:#f1f5f2;font-size:13px}.total{font-weight:bold;background:#edf1ee;font-size:14px}@media print{button{display:none}}';
   const logo=document.querySelector('.side .brand img')?.src||document.querySelector('.marca-fazenda-topo')?.src||'';
   const cab='<div class="head"><img src="'+esc(logo)+'"><strong>FAZENDA NOVA ESPERANÇA</strong><span style="margin-left:auto">'+esc(dia.split('-').reverse().join('/'))+'</span></div>';
   let html='<!doctype html><html><head><meta charset="utf-8"><title>FICHAS '+esc(sistema)+' '+esc(dia)+'</title><style>'+estilo+'</style></head><body>'+cab;
   const resumoDescontosFicha='<div class="info"><strong>DESCONTOS DO DIA:</strong> NOTA 2: '+num(descontosFicha.nota2)+' KG | SOBRA DO VAGÃO (DIA ANTERIOR): '+num(descontosFicha.sobra)+' KG.</div>';
   html+='<h2>DISTRIBUIÇÃO '+esc(sistema)+'</h2>'+(window.__trFichaSobraNaoConciliada?.dia===dia&&window.__trFichaSobraNaoConciliada?.sistema===sistema?'<div class="info"><strong>ATENÇÃO: SOBRA NÃO CONCILIADA:</strong> '+num(window.__trFichaSobraNaoConciliada.kg)+' KG. SEM PREVISÃO PENDENTE SUFICIENTE PARA ABATER; CONFERIR REGISTROS. NÃO ALTERA TRATOS REALIZADOS.</div>':'')+resumoDescontosFicha+(window.__trFichaDivergencia?.dia===dia&&window.__trFichaDivergencia?.sistema===sistema?'<div class="info"><strong>ATENÇÃO: CARGAS E DISTRIBUIÇÃO AINDA NÃO CONCILIADAS:</strong> '+num(window.__trFichaDivergencia.cargas)+' KG EM CARGAS PENDENTES / '+num(window.__trFichaDivergencia.distribuicao)+' KG DE SALDO NA DISTRIBUIÇÃO. CONFERIR ANTES DO FECHAMENTO. NENHUM REALIZADO FOI ALTERADO.</div>':'')+'<div class="info">ESPELHO DA GRADE ADMINISTRATIVA APÓS ATUALIZAÇÃO. PREVISTO E REALIZADO SEPARADOS; VALORES EXECUTADOS NÃO SÃO SUBSTITUÍDOS.</div>';
-  html+='<table><thead><tr><th rowspan="2">CURRAL</th><th rowspan="2">TOTAL</th><th rowspan="2">BOIS</th>'+[1,2,3,4].map(i=>'<th colspan="2">TRATO '+i+'</th>').join('')+'</tr><tr>'+[1,2,3,4].map(()=>'<th>PREV.</th><th>REAL.</th>').join('')+'</tr></thead><tbody>';
+  html+='<table class="ficha-distrib"><thead><tr><th rowspan="2">CURRAL</th><th rowspan="2">TOTAL</th><th rowspan="2">BOIS</th>'+[1,2,3,4].map(i=>'<th colspan="2">TRATO '+i+'</th>').join('')+'</tr><tr>'+[1,2,3,4].map(()=>'<th>PREV.</th><th>REAL.</th>').join('')+'</tr></thead><tbody>';
   for(const r of rows)html+='<tr>'+td(r.local)+td(num(r.total))+td(num(r.bois))+[0,1,2,3].map(i=>td(r.previsto[i])+td(r.realizado[i])).join('')+'</tr>';
   // A ficha deve refletir a mesma previsão PENDENTE da grade, não a original.
   // Previsto dos tratos executados fica em branco; realizado é preservado.
@@ -9966,7 +9992,7 @@ async function trImprimirEspelhoAdministrativo(sistemaSolicitado,diaSolicitado){
   html+='<tr class="total">'+td('TOTAL POR TRATO')+td(num(totalLiquido))+td('—')+[0,1,2,3].map(i=>td(num(totaisPrev[i]))+td(temReal[i]?num(totaisReal[i]):'—')).join('')+'</tr>';
   html+='</tbody></table><div class="info"><strong>CONCILIAÇÃO DO DIA:</strong> TOTAL BRUTO '+num(totalBruto)+' KG | NOTA 2 '+num(totalNota2)+' KG | PREVISTO LÍQUIDO NA GRADE '+num(totalLiquido)+' KG | REALIZADO '+num(totalReal)+' KG | FALTANTE '+num(totalSaldo)+' KG. PREV. POR TRATO EXIBE SOMENTE O QUE AINDA FALTA DISTRIBUIR.</div>';
   html+='<div class="pagebreak"></div>'+cab+'<h2>CARREGAMENTO '+esc(sistema)+' — TOTAL POR INGREDIENTE E TOTAL GERAL</h2>'+resumoDescontosFicha+'<div class="info">PREVISÃO DE INGREDIENTES CONFORME PUBLICAÇÃO OFICIAL E SALDOS PENDENTES; REALIZADO CONFORME REGISTROS SALVOS NO SUPABASE. SOBRA DO VAGÃO ANTERIOR: '+num(await trConsultarSobraEntrada(dia,sistema))+' KG — ABATIDA APENAS DO CARREGAMENTO, NÃO DA DISTRIBUIÇÃO.</div>';
-  html+='<table><thead><tr><th rowspan="2">INGREDIENTE</th>'+'<th colspan="2">TOTAL INGREDIENTE</th>'+[1,2,3,4].map(i=>'<th colspan="2">CARGA '+i+'</th>').join('')+'</tr><tr>'+'<th>PREV.</th><th>REAL.</th>'+[1,2,3,4].map(()=>'<th>PREV.</th><th>REAL.</th>').join('')+'</tr></thead><tbody>';
+  html+='<table class="ficha-carga"><thead><tr><th rowspan="2">INGREDIENTE</th>'+'<th colspan="2">TOTAL INGREDIENTE</th>'+[1,2,3,4].map(i=>'<th colspan="2">CARGA '+i+'</th>').join('')+'</tr><tr>'+'<th>PREV.</th><th>REAL.</th>'+[1,2,3,4].map(()=>'<th>PREV.</th><th>REAL.</th>').join('')+'</tr></thead><tbody>';
   // Ordem operacional da ficha, com torta imediatamente após polpa.
   const ordem=['FARELO DE ARROZ','POLPA CITRICA','TORTA GORDA DE ALGODAO','NUCLEO','UREIA','MILHO','AGUA','SILAGEM'];
   const normalizarNome=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
@@ -10603,4 +10629,13 @@ async function gcAbrir(){
 
 </script>
 <style id="gc-visual-v2">#graficosConteudo .chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}#graficosConteudo .chart-box{min-width:0;overflow:hidden}#graficosConteudo .dash-fin-pizza-layout,.gc-ring-layout{display:flex;align-items:center;gap:18px;flex-wrap:wrap}#graficosConteudo .dash-fin-pizza,.gc-ring{width:150px;height:150px;flex:0 0 150px;border-radius:50%;position:relative}#graficosConteudo .gc-fin:first-child .dash-fin-pizza:after,.gc-ring:after{content:'';position:absolute;inset:27%;border-radius:50%;background:white}.gc-ring span{position:absolute;inset:0;display:grid;place-items:center;z-index:1;font-weight:bold}#graficosConteudo .dash-fin-pizza-legenda{flex:1;min-width:230px}#graficosConteudo .dash-fin-pizza-item,.gc-key{display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12px}#graficosConteudo .dash-fin-pizza-item i,.gc-key i{width:10px;height:10px;border-radius:3px;flex:none}#graficosConteudo .dash-fin-pizza-item strong,.gc-key b{margin-left:auto;white-space:nowrap}#graficosConteudo .dash-fin-aviso{font-size:11px;color:#687780;margin-top:12px}.gc-scroll{max-height:330px;overflow:auto}.gc-hrow{display:grid;grid-template-columns:minmax(100px,1fr) minmax(70px,1.5fr) auto;gap:8px;align-items:center;padding:7px 0;font-size:12px}.gc-hrow>span{white-space:normal;overflow-wrap:anywhere;line-height:1.35}.gc-track{height:13px;background:#edf1ef;position:relative;border-radius:3px}.gc-track i{position:absolute;height:100%;border-radius:3px}.gc-svg{width:100%;display:block;font-size:10px;fill:#52645c}.gc-details{font-size:12px;color:#52645c;margin-top:10px}@media(max-width:850px){#graficosConteudo .chart-grid{grid-template-columns:1fr}}</style>
+<style id="tratos-nomes-completos">
+#tratosCadastro .tratos-compacta{table-layout:fixed!important;min-width:0!important;width:100%!important}
+#tratosCadastro .tratos-compacta th:first-child,#tratosCadastro .tratos-compacta td:first-child{width:5%!important;min-width:0!important;text-align:center;padding-left:2px}
+#tratosCadastro .tratos-compacta th:nth-child(2),#tratosCadastro .tratos-compacta td:nth-child(2){width:15%!important;text-align:left;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere;line-height:1.25;padding-left:5px}
+#tratosCadastro .tratos-compacta th:nth-child(3),#tratosCadastro .tratos-compacta td:nth-child(3){width:4%!important;text-align:center}
+#tratosCadastro .tratos-compacta th:nth-child(4),#tratosCadastro .tratos-compacta td:nth-child(4),#tratosCadastro .tratos-compacta th:nth-child(6),#tratosCadastro .tratos-compacta td:nth-child(6){width:4%!important}
+#tratosCadastro .tratos-compacta th{white-space:normal!important;overflow-wrap:anywhere;text-overflow:clip!important}
+#tratosCadastro .tratos-compacta td:nth-last-child(4){white-space:normal!important;overflow-wrap:anywhere;text-overflow:clip!important}
+</style>
 </body></html>

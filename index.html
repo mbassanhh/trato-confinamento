@@ -1152,10 +1152,13 @@ async function consumoReconciliarPendentesDia(dia){
  try{if(consumoDiaPreparado.length)await consumoGravarDia();}
  finally{delete window.__consumoFechados;}
 }
+let consumoReprocessamentoManual=false;
 async function consumoReprocessarHistorico(){
  const st=document.getElementById('consumo_dia_status');
  const el=document.getElementById('consumo_dia_auto');
  if(!el)return;
+ if(consumoReprocessamentoManual||consumoHistoricoRecuperacaoEmAndamento)return;
+ consumoReprocessamentoManual=true;
  const original=el.value;
  try{
   for(const dia of ['2026-11-19','2026-11-20','2026-11-21','2026-11-22','2026-11-30','2026-12-01']){
@@ -1165,7 +1168,7 @@ async function consumoReprocessarHistorico(){
   await consumoHistoricoRender();
   if(st)st.textContent='REPROCESSAMENTO EXECUTADO. CONFIRA OS PERCENTUAIS GRAVADOS E AS PENDÊNCIAS POR LOCALIDADE.';const vis=document.getElementById('consumo_reprocessamento_visivel');if(vis)vis.textContent='REPROCESSAMENTO CONCLUÍDO. CONFIRA OS PERCENTUAIS NA TABELA.';
  }catch(e){if(st)st.textContent='ERRO NO REPROCESSAMENTO: '+String(e.message||e);const vis=document.getElementById('consumo_reprocessamento_visivel');if(vis)vis.textContent='ERRO: '+String(e.message||e);}
- finally{el.value=original;}
+ finally{el.value=original;consumoReprocessamentoManual=false;}
 }
 async function consumoAutoAposTrato(dia){
  const st=document.getElementById('consumo_dia_status');
@@ -1240,7 +1243,7 @@ async function consumoGravarDia(){
   }
   st.textContent=(novos.length?'GRAVADOS '+novos.length+' INDICADORES. ':'NENHUM INDICADOR NOVO. ')+
    (pendentes.length?'%PV PENDENTE PARA '+pendentes.length+' LOCALIDADES: '+pendentes.join(', '):'MN E %PV PROCESSADOS.')+' HISTÓRICO ANTERIOR PRESERVADO.';
-  consumoDiaPreparado=[];await consumoHistoricoRender();
+  consumoDiaPreparado=[];if(!consumoHistoricoRecuperacaoEmAndamento&&!consumoReprocessamentoManual)await consumoHistoricoRender();
  }catch(e){st.textContent='ERRO AO GRAVAR: '+String(e.message||e);}
 }
 
@@ -1279,13 +1282,19 @@ async function consumoRecuperarPendenciasAutomaticamente(){
  }catch(e){console.warn('RECUPERAÇÃO AUTOMÁTICA DO %PV PENDENTE:',e);}
  finally{if(campo)campo.value=anterior||'';consumoHistoricoRecuperacaoEmAndamento=false;}
 }
-async function consumoHistoricoRender(){
+let consumoRenderEmCurso=null;
+function consumoHistoricoRender(){
+ if(consumoRenderEmCurso)return consumoRenderEmCurso;
+ consumoRenderEmCurso=Promise.resolve().then(consumoHistoricoRenderInterno).finally(()=>{consumoRenderEmCurso=null;});
+ return consumoRenderEmCurso;
+}
+async function consumoHistoricoRenderInterno(){
  const alvo=document.getElementById('consumo_historico_grade');if(!alvo)return;
- if(!consumoHistoricoRecuperacaoEmAndamento)await consumoRecuperarPendenciasAutomaticamente();
+ if(!alvo.querySelector('table'))alvo.textContent='CARREGANDO CONSUMOS HISTÓRICOS...';
+ // A abertura da visão é somente leitura; recuperação pelo botão de reprocessamento ou fechamento do trato.
  // Reprocessamento automático, uma vez por abertura, dos dias com MN já salva.
  // Nunca substitui percentuais existentes e não inventa peso de animal.
  // Histórico é somente leitura. Recuperação de pendências exige ação explícita do administrador.
- alvo.textContent='CARREGANDO CONSUMOS HISTÓRICOS...';
  try{
   const todos=[];
   for(let start=0;start<100000;start+=1000){
@@ -1487,10 +1496,10 @@ async function consumoHistoricoRender(){
    visoes.push({kind,title,linhas,values:m});
   }
   window.__consumoVistasImpressao={visoes,dezDias};
-  alvo.innerHTML=html;
+  if(alvo.innerHTML!==html)alvo.innerHTML=html;
   const status=document.getElementById('consumo_import_status');
   if(status)status.textContent='REGISTROS NO BANCO: '+todos.length+' | VALORES HISTÓRICOS DA PLANILHA: '+CONSUMO_PLANILHA_DADOS.length;
- }catch(e){alvo.textContent='ERRO AO CONSULTAR CONSUMOS: '+String(e.message||e);}
+ }catch(e){const msg='ERRO AO CONSULTAR CONSUMOS: '+String(e.message||e);if(!alvo.querySelector('table'))alvo.textContent=msg;else{const status=document.getElementById('consumo_import_status');if(status)status.textContent=msg;console.warn(msg);}}
 }
 function consumoImprimirDezDias(kind){
  const state=window.__consumoVistasImpressao;

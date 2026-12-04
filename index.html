@@ -514,6 +514,7 @@ async function nutriGravarDiariasHistoricas(dia){
   const n=dia==='2026-10-27'&&si==='CONFINAMENTO'&&local==='BAIA A1'?64:dia==='2026-10-27'&&si==='CONFINAMENTO'&&local==='BAIA A5'?16:animais.get(local);
   if(n===undefined||n<=0){console.warn('DIÁRIA PENDENTE POR FALTA DE LOTAÇÃO:',x.localizacao,dia);continue;}
   const c=custos[/^PASTO [AB][1-5]$/.test(local)?'CONFINAMENTO':si],m=c;
+  if(kg===0){linhas.push({data_trato:dia,sistema:x.sistema,localizacao:x.localizacao,quantidade_animais:n,mn_distribuida_kg:0,ms_distribuida_kg:0,custo_distribuido:0,custo_diaria_cabeca:0,origem_calculo:'CUSTO_MS_HISTORICO',fechado:true});continue;}
   if(!m||m.kg<=0||m.ms<=0||m.custo<=0){console.warn('DIÁRIA PENDENTE POR FALTA DE CUSTO:',si,dia);continue;}
   const fracao=m.ms/m.kg,custoKgMs=m.custo/m.ms,ms=kg*fracao,custo=ms*custoKgMs;
   linhas.push({data_trato:dia,sistema:x.sistema,localizacao:x.localizacao,quantidade_animais:n,mn_distribuida_kg:kg,ms_distribuida_kg:Number(ms.toFixed(3)),custo_distribuido:Number(custo.toFixed(2)),custo_diaria_cabeca:Number(diariaCustoEfetivoOficial(dia>='2026-11-27'?ms:kg,n,dia>='2026-11-27'?custoKgMs:m.custo/m.kg).toFixed(4)),origem_calculo:dia>='2026-11-27'?'CUSTO_MS_HISTORICO':(c&&c.kg>0?'CUSTO_INGREDIENTES_HISTORICO':'MEDIA_HISTORICA_MS_SOBRA_VAGAO'),fechado:true});
@@ -727,65 +728,17 @@ async function relatorioMensalLote(){
  }catch(e){el.textContent='ERRO NA CONSULTA: '+String(e.message||e);}
 }
 
+async function diariasConsultaCompleta(criar){
+ const data=[];for(let off=0;;off+=1000){const r=await criar().order('id',{ascending:true}).range(off,off+999);if(r.error)throw r.error;data.push(...(r.data||[]));if((r.data||[]).length<1000)return {data,error:null};}
+}
 async function consultarFonteDiariasOficial(){
   const rows=[];
-  for(let inicio=0;inicio<100000;inicio+=1000){
-   const r=await supa.from('nutri_custos_diarios').select('data_trato,sistema,localizacao,quantidade_animais,mn_distribuida_kg,custo_diaria_cabeca,fechado').eq('fechado',true).order('data_trato',{ascending:false}).range(inicio,inicio+999);
+  for(let inicio=0;;inicio+=1000){
+   const r=await supa.from('nutri_custos_diarios').select('data_trato,sistema,localizacao,quantidade_animais,mn_distribuida_kg,custo_diaria_cabeca,fechado').eq('fechado',true).order('data_trato',{ascending:false}).order('id').range(inicio,inicio+999);
    if(r.error)throw r.error;
    rows.push(...(r.data||[]));if(!r.data||r.data.length<1000)break;
   }
-  // Diárias dos dias ainda sem fechamento: custo REAL do kg MN, consumo REAL e lotação da leitura do próprio dia.
-  // Consulta estritamente em memória: não confundir cálculo verificável com fechamento financeiro gravado.
-  const [custosDiaQ,leitConfQ,leitSemiQ,curraisQ]=await Promise.all([
-   supa.from('nutri_custos_ingredientes_historico').select('data_trato,sistema,carregado_kg,custo_ingrediente,ms_kg').gte('data_trato','2026-11-18'),
-   supa.from('leituras_cocho').select('data_leitura,curral_id,quantidade_bois').gte('data_leitura','2026-11-18'),
-   supa.from('semi_leituras_cocho').select('data_leitura,localizacao,quantidade_bois').gte('data_leitura','2026-11-18'),
-   supa.from('currais').select('id,codigo')
-  ]);
-  for(const q of [custosDiaQ,leitConfQ,leitSemiQ,curraisQ])if(q.error)throw q.error;
-  const normalizarDiaria=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,' ').replace(/^([AB][1-5])$/,'BAIA $1');
-  const custosPorDia=new Map();
-  for(const x of custosDiaQ.data||[]){const k=x.data_trato+'|'+normalizarDiaria(x.sistema),v=custosPorDia.get(k)||{kg:0,custo:0,ms:0};v.kg+=Number(x.carregado_kg)||0;v.custo+=Number(x.custo_ingrediente)||0;v.ms+=Number(x.ms_kg)||0;custosPorDia.set(k,v);}
-  const codigos=new Map((curraisQ.data||[]).map(x=>[String(x.id),normalizarDiaria(x.codigo)]));
-  const lotacoes=new Map();
-  for(const x of leitConfQ.data||[]){const local=codigos.get(String(x.curral_id));if(local&&Number(x.quantidade_bois)>0)lotacoes.set(x.data_leitura+'|CONFINAMENTO|'+local,Number(x.quantidade_bois));}
-  for(const x of leitSemiQ.data||[]){const local=normalizarDiaria(x.localizacao);if(Number(x.quantidade_bois)>0)lotacoes.set(x.data_leitura+'|SEMI|'+local,Number(x.quantidade_bois));}
-  // Em alguns currais do confinamento a leitura pertence ao cadastro SEMI; usar a lotação da própria data.
-  for(const x of leitSemiQ.data||[]){const local=normalizarDiaria(x.localizacao);if(Number(x.quantidade_bois)>0&&!lotacoes.has(x.data_leitura+'|CONFINAMENTO|'+local))lotacoes.set(x.data_leitura+'|CONFINAMENTO|'+local,Number(x.quantidade_bois));}
-  const diariasCalculadas=new Map();
-  const tratosParaDiarias=await supa.from('tratos_realizados').select('data_trato,sistema,localizacao,trato_1,trato_2,trato_3,trato_4').gte('data_trato','2026-11-18');
-  if(tratosParaDiarias.error)throw tratosParaDiarias.error;
-  for(const t of tratosParaDiarias.data||[]){
-   const si=normalizarDiaria(t.sistema),local=normalizarDiaria(t.localizacao),key=t.data_trato+'|'+si+'|'+local;
-   if(rows.some(r=>r.data_trato===t.data_trato&&normalizarDiaria(r.sistema)===si&&normalizarDiaria(r.localizacao)===local))continue;
-   const kg=[1,2,3,4].reduce((a,i)=>a+(Number(t['trato_'+i])||0),0),c=custosPorDia.get(t.data_trato+'|'+si),n=lotacoes.get(key);
-   if(kg>=0&&c&&c.kg>0&&c.custo>0&&n>0&&(t.data_trato<'2026-11-27'||c.ms>0)){
-    diariasCalculadas.set(key,{data_trato:t.data_trato,sistema:si,localizacao:local,quantidade_animais:n,mn_distribuida_kg:kg,ms_distribuida_kg:kg*c.ms/c.kg,custo_diaria_cabeca:t.data_trato>='2026-11-27'?(kg*c.ms/c.kg)*(c.custo/c.ms)/n:kg*c.custo/c.kg/n,_calculadoNaoFechado:true});
-   }
-  }
-  // Reconciliação somente para exibição: não alterar lançamentos financeiros existentes.
-  // A fonte primária da MN são os quatro tratos realizados; custo e MS vêm dos
-  // ingredientes históricos da MESMA data e sistema, nunca da dieta atual.
-  const datasCustos=[...new Set(rows.map(x=>x.data_trato))];
-  if(datasCustos.length){
-   const ini=datasCustos.slice().sort()[0],fim=datasCustos.slice().sort().at(-1);
-   const [rr,hh]=await Promise.all([
-    supa.from('tratos_realizados').select('data_trato,sistema,localizacao,trato_1,trato_2,trato_3,trato_4').gte('data_trato',ini).lte('data_trato',fim),
-    supa.from('nutri_custos_ingredientes_historico').select('data_trato,sistema,carregado_kg,ms_kg,custo_ingrediente').gte('data_trato',ini).lte('data_trato',fim)
-   ]);
-   if(rr.error)throw rr.error;if(hh.error)throw hh.error;
-   const normK=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,' ').replace(/^CONF ([AB])0?([1-5])$/,'BAIA $1$2').replace(/^([AB])0?([1-5])$/,'BAIA $1$2');
-   const kgMap=new Map(),compMap=new Map();
-   for(const t of rr.data||[]){const k=[t.data_trato,normK(t.sistema),normK(t.localizacao)].join('|');kgMap.set(k,(kgMap.get(k)||0)+[1,2,3,4].reduce((n,i)=>n+(Number(t['trato_'+i])||0),0));}
-   for(const i of hh.data||[]){const k=[i.data_trato,normK(i.sistema)].join('|');const c=compMap.get(k)||{kg:0,ms:0,custo:0};c.kg+=Number(i.carregado_kg)||0;c.ms+=Number(i.ms_kg)||0;c.custo+=Number(i.custo_ingrediente)||0;compMap.set(k,c);}
-   for(const r of rows){const k=[r.data_trato,normK(r.sistema),normK(r.localizacao)].join('|');if(!kgMap.has(k))continue;
-    const mn=kgMap.get(k),old=Number(r.mn_distribuida_kg)||0;// Recalcular também quando a MN coincide: a diária gravada pode conter acréscimo indevido.
-    const c=compMap.get([r.data_trato,normK(r.sistema)].join('|'));
-    if(!c||c.kg<=0||c.custo<=0)continue;
-    r.mn_distribuida_kg=mn;r.ms_distribuida_kg=c.ms>0?mn*c.ms/c.kg:r.ms_distribuida_kg;r.custo_diaria_cabeca=Number(r.quantidade_animais)>0?mn*c.custo/c.kg/Number(r.quantidade_animais):null;
-    r._reconciliadoSomenteExibicao=true;
-   }
-  }
+  const diariasCalculadas=new Map(); // Somente fechamentos oficiais; nunca substituir custos gravados por cálculos provisórios.
   return {rows,diariasCalculadas};
 }
 async function diariasHistorico(){
@@ -861,7 +814,7 @@ async function diariasHistorico(){
     // Custos fechados prevalecem; os dias posteriores podem ser calculados em memória
     // exclusivamente com MN realizada, custo histórico do kg MN e lotação da própria data.
     // Não duplicar nem regravar os fechamentos já existentes.
-    const historico=rows.filter(x=>norm(x.localizacao)===local&&(norm(x.sistema)===si||(si==='CONFINAMENTO'&&/^PASTO [AB][12]$/.test(local)&&norm(x.sistema)==='SEMI'))).map(x=>local==='BAIA A1'&&x.data_trato==='2026-10-27'&&Number(x.quantidade_animais)===16?{...x,quantidade_animais:64,custo_diaria_cabeca:Number(x.custo_diaria_cabeca)/4}:x);
+    const historico=rows.filter(x=>norm(x.localizacao)===local&&(norm(x.sistema)===si||(si==='CONFINAMENTO'&&(/^PASTO [AB][12]$/.test(local)||local==='PASTO A1 LD CONF')&&norm(x.sistema)==='SEMI'))).map(x=>local==='BAIA A1'&&x.data_trato==='2026-10-27'&&Number(x.quantidade_animais)===16?{...x,quantidade_animais:64,custo_diaria_cabeca:Number(x.custo_diaria_cabeca)/4}:x);
     const datasFechadas=new Set(historico.map(x=>x.data_trato));
     for(const [chave,calc] of diariasCalculadas){
      if(norm(calc.localizacao)!==local||norm(calc.sistema)!==si||datasFechadas.has(calc.data_trato))continue;
@@ -892,7 +845,7 @@ async function diariasHistorico(){
     const mediaHistorica=ref&&Number(ref.dias)>0&&Number.isFinite(Number(ref.media))?Number(ref.media):null;
 
     html+='<tr><td>'+esc(local==='VINHACA'?'VINHAÇA':local)+'</td><td><b>'+(atual===null?'—':dinheiro(atual))+'</b></td><td><b>'+(mediaHistorica===null?'—':dinheiro(mediaHistorica))+'</b></td>';
-    for(const dia of diasExibidos){const r=historico.find(x=>x.data_trato===dia)||diariasCalculadas.get(dia+'|'+si+'|'+local);const a1Conflito=false;const t=tratos.find(x=>x.data_trato===dia&&norm(x.localizacao)===local&&(norm(x.sistema)===si||(si==='CONFINAMENTO'&&/^PASTO [AB][12]$/.test(local)&&norm(x.sistema)==='SEMI')));const kg=t?totalTrato(t):0;html+='<td>'+(a1Conflito?'<strong style="color:#b45309" title="27/10: 16 animais na leitura, movimentação A1/B3/A5 pendente de conciliação com a distribuição">CONFERIR LOTAÇÃO (27/10)</strong>':Object.prototype.hasOwnProperty.call(planilhaLocal,dia)?'<span title="VALOR CONFERIDO NA PLANILHA CONSUMO DIARIO">'+dinheiro(planilhaLocal[dia])+'</span>':r&&r.custo_diaria_cabeca!=null&&Number.isFinite(Number(r.custo_diaria_cabeca))?'<span title="Diária calculada: MN distribuída × custo real kg MN ÷ lotação da data. Não altera o banco.">'+dinheiro(r.custo_diaria_cabeca)+'</span>':t&&kg>0?'<strong style="color:#b45309" title="Existe trato realizado ('+kg.toLocaleString('pt-BR')+' kg), mas não há diária financeira fechada correspondente">CUSTO PENDENTE ('+kg.toLocaleString('pt-BR')+' KG)</strong>':t?'<span title="Trato lançado com distribuição zero">0 KG REGISTRADO</span>':'<span title="Não existe lançamento de trato realizado para este local nesta data">SEM LANÇAMENTO</span>')+'</td>';}
+    for(const dia of diasExibidos){const r=historico.find(x=>x.data_trato===dia)||diariasCalculadas.get(dia+'|'+si+'|'+local);const a1Conflito=false;const t=tratos.find(x=>x.data_trato===dia&&norm(x.localizacao)===local&&(norm(x.sistema)===si||(si==='CONFINAMENTO'&&(/^PASTO [AB][12]$/.test(local)||local==='PASTO A1 LD CONF')&&norm(x.sistema)==='SEMI')));const kg=t?totalTrato(t):0;html+='<td>'+(a1Conflito?'<strong style="color:#b45309" title="27/10: 16 animais na leitura, movimentação A1/B3/A5 pendente de conciliação com a distribuição">CONFERIR LOTAÇÃO (27/10)</strong>':Object.prototype.hasOwnProperty.call(planilhaLocal,dia)?'<span title="VALOR CONFERIDO NA PLANILHA CONSUMO DIARIO">'+dinheiro(planilhaLocal[dia])+'</span>':r&&r.custo_diaria_cabeca!=null&&Number.isFinite(Number(r.custo_diaria_cabeca))?'<span title="Diária calculada: MN distribuída × custo real kg MN ÷ lotação da data. Não altera o banco.">'+dinheiro(r.custo_diaria_cabeca)+'</span>':t&&kg>0?'<strong style="color:#b45309" title="Existe trato realizado ('+kg.toLocaleString('pt-BR')+' kg), mas não há diária financeira fechada correspondente">CUSTO PENDENTE ('+kg.toLocaleString('pt-BR')+' KG)</strong>':t?'<span title="Trato lançado com distribuição zero">0 KG REGISTRADO</span>':'<span title="Não existe lançamento de trato realizado para este local nesta data">SEM LANÇAMENTO</span>')+'</td>';}
     html+='</tr>';
    }
    html+='</tbody></table></div>';
@@ -1161,8 +1114,9 @@ async function consumoReprocessarHistorico(){
  consumoReprocessamentoManual=true;
  const original=el.value;
  try{
-  for(const dia of ['2026-11-19','2026-11-20','2026-11-21','2026-11-22','2026-11-30','2026-12-01']){
+  for(const dia of ['2026-11-19','2026-11-20','2026-11-21','2026-11-22','2026-11-30','2026-12-01','2026-12-02','2026-12-03']){
    if(st)st.textContent='PROCESSANDO '+dia+' — APENAS DADOS COMPLETOS...';const vis=document.getElementById('consumo_reprocessamento_visivel');if(vis)vis.textContent='PROCESSANDO '+dia+'...';
+   await nutriGravarDiariasHistoricas(dia);
    await consumoReconciliarPendentesDia(dia);
   }
   await consumoHistoricoRender();
@@ -1175,6 +1129,8 @@ async function consumoAutoAposTrato(dia){
  const r=await supa.from('tratos_realizados').select('localizacao,sistema,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia);
  if(r.error)throw r.error;
  if(!r.data?.length)return;
+ const cfg=await supa.from('tratos_configuracao_currais').select('localizacao,percentuais');if(cfg.error)throw cfg.error;
+ const configMapa=new Map((cfg.data||[]).map(c=>[consumoDataNorm(c.localizacao).replace(/[^A-Z0-9]/g,'').replace(/^BAIA(?=[AB][1-5]$)/,''),c.percentuais]));
  // Registrar MN mesmo quando o %PV depende de dados adicionais; nunca duplicar.
  const hist=await supa.from('nutri_consumo_historico').select('localizacao,indicador').eq('data_referencia',dia);
  if(hist.error)throw hist.error;
@@ -1182,7 +1138,9 @@ async function consumoAutoAposTrato(dia){
  const existentes=new Set((hist.data||[]).map(chave));
  const novos=r.data.filter(x=>{
   const si=consumoDataNorm(x.sistema),local=consumoDataNorm(x.localizacao);
-  const exigidos=si.includes('SEMI')?[1]:local==='PASTO A1 LD CONF'?[2]:/^BAIA [AB][1-5]$/.test(local)?[1,2,3,4]:[1,4];
+  const percentuais=si.includes('SEMI')?[100,0,0,0]:configMapa.get(local.replace(/[^A-Z0-9]/g,'').replace(/^BAIA(?=[AB][1-5]$)/,''));
+  if(!Array.isArray(percentuais)||percentuais.length!==4||!percentuais.some(p=>Number(p)>0))return false;
+  const exigidos=percentuais.flatMap((p,i)=>Number(p)>0?[i+1]:[]);
   return exigidos.every(n=>x['trato_'+n]!==null&&x['trato_'+n]!==undefined);
  }).map(x=>({data_referencia:dia,localizacao:x.localizacao,indicador:'CONSUMO_KG',valor:[1,2,3,4].reduce((v,n)=>v+Number(x['trato_'+n]??0),0),origem:'SISTEMA'})).filter(x=>!existentes.has(chave(x)));
  if(novos.length){
@@ -1197,7 +1155,9 @@ async function consumoAutoAposTrato(dia){
  // Processar cada localidade fechada de forma independente; uma pendência não bloqueia as demais.
  const fechados=r.data.filter(x=>{
   const si=consumoDataNorm(x.sistema),local=consumoDataNorm(x.localizacao);
-  const exigidos=si.includes('SEMI')?[1]:local==='PASTO A1 LD CONF'?[2]:/^BAIA [AB][1-5]$/.test(local)?[1,2,3,4]:[1,4];
+  const percentuais=si.includes('SEMI')?[100,0,0,0]:configMapa.get(local.replace(/[^A-Z0-9]/g,'').replace(/^BAIA(?=[AB][1-5]$)/,''));
+  if(!Array.isArray(percentuais)||percentuais.length!==4||!percentuais.some(p=>Number(p)>0))return false;
+  const exigidos=percentuais.flatMap((p,i)=>Number(p)>0?[i+1]:[]);
   return exigidos.every(n=>x['trato_'+n]!==null&&x['trato_'+n]!==undefined);
  });
  window.__consumoFechados=new Set(fechados.map(x=>consumoDataNorm(x.localizacao).replace(/^([AB][1-5])$/,'BAIA $1')));
@@ -2935,7 +2895,7 @@ async function diariaMediaPeriodoUnificada(local,limite,inicioCiclo){
  const {rows,diariasCalculadas}=await consultarFonteDiariasOficial();
  const norm=x=>_normalizaDiaria(x).replace(/^CASINHA CARLINHO$/,'CASINHA CARLINHOS').replace(/^AROREIRA/,'AROEIRA');
  const si=MEDIA_HISTORICA_REFERENCIA_22_10['CONFINAMENTO|'+chave]||/^BAIA |^PASTO [AB][12]$/.test(chave)||rows.some(x=>norm(x.localizacao)===chave&&norm(x.sistema)==='CONFINAMENTO')?'CONFINAMENTO':'SEMI';
- const historico=rows.filter(x=>norm(x.localizacao)===chave&&(norm(x.sistema)===si||(si==='CONFINAMENTO'&&/^PASTO [AB][12]$/.test(chave)&&norm(x.sistema)==='SEMI'))).map(x=>chave==='BAIA A1'&&x.data_trato==='2026-10-27'&&Number(x.quantidade_animais)===16?{...x,quantidade_animais:64,custo_diaria_cabeca:Number(x.custo_diaria_cabeca)/4}:x);
+ const historico=rows.filter(x=>norm(x.localizacao)===chave&&(norm(x.sistema)===si||(si==='CONFINAMENTO'&&(/^PASTO [AB][12]$/.test(chave)||chave==='PASTO A1 LD CONF')&&norm(x.sistema)==='SEMI'))).map(x=>chave==='BAIA A1'&&x.data_trato==='2026-10-27'&&Number(x.quantidade_animais)===16?{...x,quantidade_animais:64,custo_diaria_cabeca:Number(x.custo_diaria_cabeca)/4}:x);
  const datas=new Set(historico.map(x=>x.data_trato));
  for(const x of diariasCalculadas.values())if(norm(x.localizacao)===chave&&norm(x.sistema)===si&&!datas.has(x.data_trato)&&Number(x.quantidade_animais)>0&&Number.isFinite(Number(x.custo_diaria_cabeca)))historico.push(x);
  const serie=new Map();for(const x of historico)if(x.data_trato<=fim&&x.custo_diaria_cabeca!=null&&Number(x.quantidade_animais)>0&&Number.isFinite(Number(x.custo_diaria_cabeca)))serie.set(x.data_trato,Number(x.custo_diaria_cabeca));
@@ -3797,7 +3757,7 @@ async function renderDashboardEstoque(){
    supa.from('vw_avisos_reforco_vacinacao').select('animal_id,localizacao,data_vacinacao,data_prevista_reforco,situacao_reforco'),
    supa.from('currais').select('codigo,dias,data_referencia_dias'),
    supa.from('tratamentos_animais').select('localizacao,data_aplicacao,medicamento'),
-   supa.from('nutri_custos_diarios').select('data_trato,localizacao,custo_diaria_cabeca,mn_distribuida_kg,quantidade_animais,fechado').eq('fechado',true).order('data_trato',{ascending:false}).limit(1000),
+   consultarFonteDiariasOficial().then(({rows})=>({data:rows,error:null})),
    supa.from('nutri_parametros_zootecnicos').select('chave,valor')
   ]);
   if(q.error)throw q.error;if(m.error)throw m.error;
@@ -3815,14 +3775,10 @@ async function renderDashboardEstoque(){
   // Fonte única: mesma média histórica ponderada utilizada em DIÁRIAS.
   // Preserva dias históricos anteriores a 26/10 e evita duplicá-los.
   for(const [chave,historico] of historicosDash){
-    const si=(chave==='VINHACA'||chave.startsWith('BAIA ')||chave==='BARRACAO')?'CONFINAMENTO':'SEMI';
-    const ref=window.__mediaHistoricaReferenciaFinanceiro[si+'|'+chave]||null;
-    const validos=historico.filter(r=>r.custo_diaria_cabeca!=null&&Number.isFinite(Number(r.custo_diaria_cabeca))&&Number(r.quantidade_animais)>0);
-    const posteriores=ref?validos.filter(r=>r.data_trato>ref.ate):validos;
-    const diasBase=ref&&Number(ref.dias)>0?Number(ref.dias):0;
-    const soma=(diasBase?Number(ref.media)*diasBase:0)+posteriores.reduce((v,r)=>v+Number(r.custo_diaria_cabeca),0);
-    const dias=diasBase+posteriores.length;
-    if(dias>0)mediasDiarias.set(chave,{soma,dias});
+    const ref=MEDIA_HISTORICA_REFERENCIA_22_10['CONFINAMENTO|'+chave]||MEDIA_HISTORICA_REFERENCIA_22_10['SEMI|'+chave]||null;
+    const serie=new Map();for(const r of historico)if(r.custo_diaria_cabeca!=null&&Number.isFinite(Number(r.custo_diaria_cabeca))&&Number(r.quantidade_animais)>0)serie.set(r.data_trato,Number(r.custo_diaria_cabeca));
+    for(const [d,v] of Object.entries(DIARIAS_OFICIAIS_PLANILHA_26_10[chave]||{}))if(v!=null&&Number.isFinite(Number(v)))serie.set(d,Number(v));
+    const media=mediaDiariaComReferencia(ref,serie,trHojeISO());if(media!==null)mediasDiarias.set(chave,{soma:media,dias:1});
   }
   // Localidades sem lançamentos novos continuam exibindo sua referência histórica.
   for(const [key,ref] of Object.entries(window.__mediaHistoricaReferenciaFinanceiro)){
@@ -5566,6 +5522,7 @@ async function tgHomConfirmarSobra(){
   localStorage.setItem(tgHomSobraKey(),JSON.stringify({tipo:'SOBRA_FINAL_VAGAO',data_referencia:dia,sistema,existe:peso>0,quantidade_kg:peso,total_carregado_kg:resumo.carregado,total_distribuido_kg:resumo.distribuido,diferenca_calculada_kg:resumo.diferenca,origem:'SUPABASE_FECHAMENTO_CONFIRMADO'}));
   tgHomLog('SOBRA_FINAL_VAGAO_CONFIRMADA',{existe:escolha==='sim',peso_kg:peso,confirmado_supabase:true});
   tgHomRender();tgHomOfflineStatus();
+  try{await nutriGravarDiariasHistoricas(dia);await consumoAutoAposTrato(dia);}catch(e){console.warn('FECHAMENTO SALVO; INDICADORES PENDENTES',e);if(erro)erro.textContent='SOBRA SALVA; INDICADORES PENDENTES: '+String(e.message||e);}
  }catch(e){if(erro)erro.textContent='NÃO FOI POSSÍVEL CONFIRMAR NO SUPABASE: '+String(e.message||e);if(botao)botao.disabled=false;}
 }
 function tgHomContador(numero,fase){
@@ -7387,6 +7344,7 @@ async function tratosSalvarDistribuicao(){
   // Se a verificação falhar, a distribuição permanece salva e o erro é sinalizado.
   if(trData()>='2026-10-19') {
    try {
+     await nutriGravarDiariasHistoricas(trData());
      if(typeof consumoAutoAposTrato==='function') await consumoAutoAposTrato(trData());
      else console.warn('Cálculo %PV indisponível nesta versão; trato gravado no Supabase.');
    }catch(autoErro){

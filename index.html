@@ -9754,6 +9754,42 @@ async function trImprimirEspelhoAdministrativo(sistemaSolicitado,diaSolicitado){
   const dia=diaSolicitado||document.getElementById('tr_carga_data')?.value||document.getElementById('tr_data')?.value;
   const sistema=sistemaSolicitado||document.getElementById('tr_carga_sistema')?.value||'CONFINAMENTO';
   if(!dia)throw Error('SELECIONE A DATA.');
+  const mobile=perfilLogado==='TRATADOR';
+  let rows,trs=[],nota2Q;
+  if(mobile){
+   const q=await supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',dia).eq('sistema','CONTROLE').like('localizacao','__GRADE_OFICIAL_V2__%').order('id',{ascending:false}).limit(1);
+   if(q.error)throw q.error;
+   const texto=q.data?.[0]?.motivo||'';
+   if(!texto.startsWith('TRATOS_ESTADO:'))throw Error('PREVISÃO OFICIAL AINDA NÃO PUBLICADA PELO ADMINISTRATIVO.');
+   const pacote=JSON.parse(texto.slice(14));
+   if(pacote.dia!==dia||Object.keys(pacote.registros||{}).length!==pacote.quantidade)throw Error('PUBLICAÇÃO OFICIAL INCOMPLETA.');
+   const canon=v=>trNormNome(v).replace(/^BAIA\s+/,'').replace(/^BAIXO CASINHA$/,'ABAIXO CASINHA').replace(/^SAO GUILHERME (ALTO|CIMA)$/,'SAO GUILHERME ACIMA');
+   const [realQ,ajQ]=await Promise.all([
+    supa.from('tratos_realizados').select('localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia).eq('sistema',sistema),
+    supa.from('tratos_ajustes_df').select('localizacao,desconto_selecionado,quantidade_kg').eq('data_referencia',dia).eq('sistema',sistema).eq('tipo','DESCONTO_NOTA_2')]);
+   if(realQ.error)throw realQ.error;if(ajQ.error)throw ajQ.error;nota2Q=ajQ;
+   const reais=new Map((realQ.data||[]).map(x=>[canon(x.localizacao),x]));
+   const notas=new Map((ajQ.data||[]).filter(x=>x.desconto_selecionado===true).map(x=>[canon(x.localizacao),Number(x.quantidade_kg)]));
+   if(sistema==='CONFINAMENTO'){
+    const [l,c]=await Promise.all([supa.from('leituras_cocho').select('curral_id').eq('data_leitura',dia).eq('nota',2),supa.from('currais').select('id,codigo')]);
+    if(l.error)throw l.error;if(c.error)throw c.error;
+    const nomes=new Map((c.data||[]).map(x=>[String(x.id),canon(x.codigo)]));
+    const ativos=new Set(Object.values(pacote.registros).filter(r=>r.__sistema===sistema&&r.comDieta!==false&&Number(r.total)>0).map(r=>canon(r.__local)));
+    const faltam=(l.data||[]).map(x=>nomes.get(String(x.curral_id))).filter(k=>ativos.has(k)&&!notas.has(k));
+    if(faltam.length)throw Error('ADMINISTRATIVO PRECISA CONFIRMAR NOTA +2: '+faltam.join(', '));
+   }
+   const oficiais=sistema==='CONFINAMENTO'?new Map((await trLocaisConfinamentoOficiais(dia)).map(x=>[canon(x.nome),x])):new Map();
+   trs=Object.values(pacote.registros).filter(r=>r.__sistema===sistema);
+   if(!trs.length)throw Error('SEM CURRAIS NA PUBLICAÇÃO OFICIAL DE '+sistema);
+   rows=trs.map(r=>{
+    const k=canon(r.__local),bruto=Number(r.total),real=reais.get(k),realizado=[1,2,3,4].map(i=>real?.['trato_'+i]??null);
+    const div=r.__tratos_ajustados;
+    if(!Number.isFinite(bruto)||!Array.isArray(div)||div.length!==4||div.some(v=>!Number.isFinite(Number(v))||Number(v)<0))throw Error('PREVISÃO OFICIAL INVÁLIDA: '+r.__local);
+    const pendente=(oficiais.get(k)?.divisao||div).map((v,i)=>realizado[i]!==null||r.comDieta===false?0:Number(v));
+    const realSomado=realizado.reduce((a,v)=>a+Number(v??0),0),saldo=pendente.reduce((a,v)=>a+v,0);
+    return {local:r.__local,total:bruto,bois:Number(r.__bois||0),previsto:pendente.map((v,i)=>num(realizado[i]===null?v:r.__previsao_exibida?.[i])),realizado:realizado.map(num),bruto,liquido:realSomado+saldo,realSomado,saldo,nota2:notas.get(k)||0,pendente};
+   });
+  }else{
   const gradeData=document.getElementById('tr_data');
   // Nunca mudar silenciosamente a data da grade ao imprimir: isso causava
   // previsão da ficha diferente da que o administrador estava visualizando.
@@ -9835,7 +9871,7 @@ async function trImprimirEspelhoAdministrativo(sistemaSolicitado,diaSolicitado){
    if(pendentes.length)throw Error('NOTA +2 SEM SELEÇÃO DE DESCONTO GRAVADA: '+pendentes.join(', ')+'. MARQUE NOTA 2 · DESCONTAR NA GRADE E AGUARDE A CONFIRMAÇÃO ANTES DE IMPRIMIR.');
   }
   // Seleção explícita de Nota 2 DO DIA DA FICHA: nunca consultar o dia anterior.
-  const nota2Q=await supa.from('tratos_ajustes_df')
+  nota2Q=await supa.from('tratos_ajustes_df')
     .select('localizacao,desconto_selecionado,quantidade_kg')
     .eq('data_referencia',window.trNota2OrigemDia(dia))
     .eq('sistema',sistema).eq('tipo','DESCONTO_NOTA_2');
@@ -9858,9 +9894,9 @@ async function trImprimirEspelhoAdministrativo(sistemaSolicitado,diaSolicitado){
   // a partir de leituras históricas ou apagar ajustes manuais.
   trCalc();
   const todos=[...document.querySelectorAll('#tr_grade_body tr')];
-  const trs=todos.filter(r=>trNormNome(r.dataset.sistema)===trNormNome(sistema)&&r.dataset.local&&r.dataset.local!==undefined&&r.querySelectorAll('td[data-prev]').length===4);
+  trs=todos.filter(r=>trNormNome(r.dataset.sistema)===trNormNome(sistema)&&r.dataset.local&&r.dataset.local!==undefined&&r.querySelectorAll('td[data-prev]').length===4);
   if(!trs.length)throw Error('NÃO HÁ GRADE DE '+sistema+' PARA '+dia+'.');
-  const rows=trs.map(r=>{
+  rows=trs.map(r=>{
     const inputs=[...r.querySelectorAll('input[data-f="v"]')];
     const previstos=[...r.querySelectorAll('td[data-prev]')];
     if(previstos.length!==4)throw Error('PREVISÃO INCOMPLETA: '+r.dataset.local);
@@ -9877,6 +9913,7 @@ async function trImprimirEspelhoAdministrativo(sistemaSolicitado,diaSolicitado){
       bruto,liquido:realSomado+saldo,realSomado,saldo,nota2:Number(r.dataset.nota2Impressao||0),
       pendente};
   });
+  }
   if(typeof supa==='undefined')throw Error('SEM CONEXÃO COM SUPABASE.');
   const cq=await supa.from('tratos_carregamentos').select('id,carga,previsto_kg,carregado_kg').eq('data_trato',dia).eq('sistema',sistema);
   if(cq.error)throw cq.error;
@@ -9942,7 +9979,7 @@ async function trImprimirEspelhoAdministrativo(sistemaSolicitado,diaSolicitado){
     const sobra=await trConsultarSobraEntrada(dia,sistema);
     const marcados=new Set(ajustes.filter(x=>x.tipo==='DESCONTO_NOTA_2'&&x.desconto_selecionado===true&&x.localizacao).map(x=>trNormNome(x.localizacao).replace(/^BAIA\s+/,'').trim()));
     let nota2=0;
-    if(sistema==='CONFINAMENTO')for(const r of trs){
+    if(sistema==='CONFINAMENTO'&&!mobile)for(const r of trs){
       const nome=trNormNome(r.dataset.local).replace(/^BAIA\s+/,'').trim();
       if(marcados.has(nome)&&r.querySelector('[data-tr-dieta]')?.checked!==false)nota2+=Number(r.dataset.nota2Impressao||0);
     }

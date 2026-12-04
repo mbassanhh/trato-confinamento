@@ -2142,6 +2142,7 @@ body{background:#f4f8f7}
 
       </div>
       <div class="dash-visual-grid" aria-label="Distribuição dos animais por sistema">
+        <div style="min-width:0;display:grid;gap:8px">
         <div class="dash-visual-card">
           <div class="dash-visual-heading"><h3>Distribuição do rebanho</h3><span>Estoque físico atual</span></div>
           <div class="dash-visual-body">
@@ -2153,6 +2154,11 @@ body{background:#f4f8f7}
             </div>
           </div>
         </div>
+        <div class="dash-visual-card" style="padding:8px 14px" id="dashExecCard">
+          <div class="dash-visual-heading"><h3 style="font-size:13px">EXECUÇÃO DOS TRATOS — HOJE</h3><span id="dashExecData"></span></div>
+          <div style="font-size:10px;color:#64748b;margin:3px 0"><span style="color:#087052">●</span> Carregamento &nbsp; <span style="color:#28a57c">●</span> Distribuição</div>
+          <div id="dashExecRows" style="font-size:11px">Consultando registros...</div>
+        </div></div>
         <div class="dash-visual-card dash-financeiro">
           <div class="dash-visual-heading"><h3>Visão financeira</h3><span id="dashFinPeriodoLabel">Período financeiro</span></div>
 
@@ -10676,4 +10682,43 @@ async function gcAbrir(){
 #tratosCadastro .tratos-compacta th{white-space:normal!important;overflow-wrap:anywhere;text-overflow:clip!important}
 #tratosCadastro .tratos-compacta td:nth-last-child(4){white-space:normal!important;overflow-wrap:anywhere;text-overflow:clip!important}
 </style>
+
+<script>
+(function(){
+let busy=false;
+const valid=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));
+const key=v=>tgOrdemChave(v);
+function progress(locais,real,cargas,n){
+ const campo='trato_'+n;
+ const expected=locais.filter(l=>Number(l.divisao[n-1])>0||real.some(r=>key(r.localizacao)===key(l.nome)&&valid(r[campo])));
+ if(!expected.length)return null;
+ const done=expected.filter(l=>real.some(r=>key(r.localizacao)===key(l.nome)&&valid(r[campo]))).length;
+ const c=cargas.find(x=>String(x.carga)===String(n));
+ const its=c?.tratos_carregamento_ingredientes||[];
+ const items=its.filter(i=>Number(i.previsto_kg)>0||valid(i.carregado_kg));
+ const load=items.length?Math.round(100*items.filter(i=>valid(i.carregado_kg)).length/items.length):0;
+ return [load,Math.round(100*done/expected.length)];
+}
+function bar(v,color){return '<div style="display:flex;align-items:center;gap:4px;min-width:0"><div style="flex:1;height:6px;background:#e4ece8;border-radius:5px;overflow:hidden"><div style="height:100%;width:'+v+'%;background:'+color+'"></div></div><span style="width:29px;text-align:right">'+v+'%</span></div>'}
+async function refresh(){
+ const el=document.getElementById('dashExecRows');if(!el||!document.getElementById('dashboard')?.classList.contains('active')||busy||typeof supa==='undefined')return;
+ busy=true;const dia=trHojeISO();document.getElementById('dashExecData').textContent=dia.split('-').reverse().join('/');
+ try{
+ const [r,c,l,g]=await Promise.all([supa.from('tratos_realizados').select('sistema,localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia),supa.from('tratos_carregamentos').select('sistema,carga,tratos_carregamento_ingredientes(previsto_kg,carregado_kg)').eq('data_trato',dia),supa.from('semi_leituras_cocho').select('localizacao,total_previsto').eq('data_leitura',dia),supa.from('tratos_configuracao_currais').select('localizacao,recebe_dieta')]);
+ for(const q of [r,c,l,g])if(q.error)throw q.error;
+ const conf=await trLocaisConfinamentoOficiais(dia).catch(()=>null);
+ const disabled=new Set((g.data||[]).filter(x=>x.recebe_dieta===false).map(x=>key(x.localizacao)));
+ const semi=(l.data||[]).filter(x=>Number(x.total_previsto)>0&&!disabled.has(key(x.localizacao))&&!(dia>='2026-12-01'&&key(x.localizacao)==='PASTO A1 LD CONF')).map(x=>({nome:x.localizacao,divisao:[Number(x.total_previsto),0,0,0]}));
+ let html='';for(const [label,locais,sis,n] of [...[1,2,3,4].map(n=>[n+'º TRATO',conf,'CONFINAMENTO',n]),['SEMI',semi,'SEMI',1]]){
+ if(!locais){if(n===1)html+='<div>CONFINAMENTO: previsão oficial indisponível</div>';continue;}
+ const match=x=>sis==='SEMI'?['SEMI','SEMICONFINAMENTO'].includes(x.sistema):x.sistema===sis;
+ const v=progress(locais,(r.data||[]).filter(match),(c.data||[]).filter(match),n);if(!v)continue;
+ html+='<div style="display:grid;grid-template-columns:65px 1fr 1fr;gap:8px;align-items:center;margin:3px 0"><b>'+label+'</b>'+bar(v[0],'#087052')+bar(v[1],'#28a57c')+'</div>';
+ }
+ el.innerHTML=html||'Sem previsão disponível para hoje.';
+ }catch(e){el.textContent='Não foi possível consultar a execução.';console.warn('Dashboard execução',e)}finally{busy=false;}
+}
+setInterval(refresh,15000);document.addEventListener('click',()=>setTimeout(refresh,200));setTimeout(refresh,1000);
+})();
+</script>
 </body></html>

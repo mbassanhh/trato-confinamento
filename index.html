@@ -10699,26 +10699,44 @@ function progress(locais,real,cargas,n){
  const load=items.length?Math.round(100*items.filter(i=>valid(i.carregado_kg)).length/items.length):0;
  return [load,Math.round(100*done/expected.length)];
 }
+// Notas da distribuição SEMI são gravadas individualmente antes do fechamento.
+// Somente considerar registros válidos do dia e dos locais previstos. Peso oficial
+// prevalece; nunca duplicar o curral quando o lote completo for sincronizado.
+function semiParcial(locais,real,notas){
+ const nomes=new Map(locais.map(l=>[key(l.nome),l.nome]));
+ const porLocal=new Map(real.map(r=>[key(r.localizacao),r]));
+ for(const registro of notas||[]){
+  const motivo=String(registro.motivo||'');if(!motivo.startsWith('NOTA_DISTRIB_SEMI:'))continue;
+  let x;try{x=JSON.parse(motivo.slice('NOTA_DISTRIB_SEMI:'.length));}catch(e){continue;}
+  if(!x||Number(x.trato)!==1||!valid(x.peso)||Number(x.peso)<0||!valid(x.nota)||!Number.isInteger(Number(x.nota))||Math.abs(Number(x.nota))>3)continue;
+  const k=key(x.local);if(!nomes.has(k))continue;
+  const atual=porLocal.get(k);if(atual&&valid(atual.trato_1))continue;
+  porLocal.set(k,{...atual,sistema:'SEMI',localizacao:nomes.get(k),trato_1:Number(x.peso)});
+ }
+ return [...porLocal.values()];
+}
 function bar(v,color){return '<div style="display:flex;align-items:center;gap:4px;min-width:0"><div style="flex:1;height:6px;background:#e4ece8;border-radius:5px;overflow:hidden"><div style="height:100%;width:'+v+'%;background:'+color+'"></div></div><span style="width:29px;text-align:right">'+v+'%</span></div>'}
 async function refresh(){
  const el=document.getElementById('dashExecRows');if(!el||!document.getElementById('dashboard')?.classList.contains('active')||busy||typeof supa==='undefined')return;
  busy=true;const dia=trHojeISO();document.getElementById('dashExecData').textContent=dia.split('-').reverse().join('/');
  try{
- const [r,c,l,g]=await Promise.all([supa.from('tratos_realizados').select('sistema,localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia),supa.from('tratos_carregamentos').select('sistema,carga,tratos_carregamento_ingredientes(previsto_kg,carregado_kg)').eq('data_trato',dia),supa.from('semi_leituras_cocho').select('localizacao,total_previsto').eq('data_leitura',dia),supa.from('tratos_configuracao_currais').select('localizacao,recebe_dieta')]);
- for(const q of [r,c,l,g])if(q.error)throw q.error;
+ const [r,c,l,g,ns]=await Promise.all([supa.from('tratos_realizados').select('sistema,localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia),supa.from('tratos_carregamentos').select('sistema,carga,tratos_carregamento_ingredientes(previsto_kg,carregado_kg)').eq('data_trato',dia),supa.from('semi_leituras_cocho').select('localizacao,total_previsto').eq('data_leitura',dia),supa.from('tratos_configuracao_currais').select('localizacao,recebe_dieta'),supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',dia).eq('sistema','CONTROLE').like('motivo','NOTA_DISTRIB_SEMI:%')]);
+ for(const q of [r,c,l,g,ns])if(q.error)throw q.error;
  const conf=await trLocaisConfinamentoOficiais(dia).catch(()=>null);
  const disabled=new Set((g.data||[]).filter(x=>x.recebe_dieta===false).map(x=>key(x.localizacao)));
  const semi=(l.data||[]).filter(x=>Number(x.total_previsto)>0&&!disabled.has(key(x.localizacao))&&!(dia>='2026-12-01'&&key(x.localizacao)==='PASTO A1 LD CONF')).map(x=>({nome:x.localizacao,divisao:[Number(x.total_previsto),0,0,0]}));
  let html='';for(const [label,locais,sis,n] of [...[1,2,3,4].map(n=>[n+'º TRATO',conf,'CONFINAMENTO',n]),['SEMI',semi,'SEMI',1]]){
  if(!locais){if(n===1)html+='<div>CONFINAMENTO: previsão oficial indisponível</div>';continue;}
  const match=x=>sis==='SEMI'?['SEMI','SEMICONFINAMENTO'].includes(x.sistema):x.sistema===sis;
- const v=progress(locais,(r.data||[]).filter(match),(c.data||[]).filter(match),n);if(!v)continue;
+ const oficiais=(r.data||[]).filter(match);
+ const realizados=sis==='SEMI'?semiParcial(locais,oficiais,ns.data):oficiais;
+ const v=progress(locais,realizados,(c.data||[]).filter(match),n);if(!v)continue;
  html+='<div style="display:grid;grid-template-columns:65px 1fr 1fr;gap:8px;align-items:center;margin:3px 0"><b>'+label+'</b>'+bar(v[0],'#087052')+bar(v[1],'#28a57c')+'</div>';
  }
  el.innerHTML=html||'Sem previsão disponível para hoje.';
  }catch(e){el.textContent='Não foi possível consultar a execução.';console.warn('Dashboard execução',e)}finally{busy=false;}
 }
-setInterval(refresh,15000);document.addEventListener('click',()=>setTimeout(refresh,200));setTimeout(refresh,1000);
+setInterval(refresh,5000);document.addEventListener('click',()=>setTimeout(refresh,200));document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});window.addEventListener('focus',refresh);window.addEventListener('online',refresh);setTimeout(refresh,1000);
 })();
 </script>
 </body></html>

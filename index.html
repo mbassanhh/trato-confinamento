@@ -5730,6 +5730,7 @@ function tgHomDescartarDistribuicaoTeste(){
  for(const k of itens)delete d.registros[k];
  d.fase='aguardando_distribuicao';
  tgHomSalvar(d,n);
+ tgProgressoConfPublicar(n,d,'currais');
  tgHomDistribuicaoSelecionada='';
  tgHomLog('DESCARTE_DISTRIBUICAO_LOCAL',{dia,sistema,trato:n,quantidade:itens.length});
  tgHomRender();
@@ -5741,6 +5742,41 @@ function tgNotaAviso(msg,campo){
  const botao=tela.querySelector('button[onclick="tgHomConfirmar()"]');if(botao)botao.before(aviso);else tela.append(aviso);
  const el=campo&&document.getElementById(campo);if(el){el.focus();el.addEventListener('input',()=>aviso.remove(),{once:true});el.addEventListener('change',()=>aviso.remove(),{once:true});}
 }
+// Telemetria do painel: NÃO grava pesos oficiais, estoque, custos ou metas.
+const TG_PROGRESSO_CONF_KEY='tg_progresso_conf_painel_v1';
+let tgProgressoConfOcupado=false;
+function tgProgressoConfLer(){return JSON.parse(localStorage.getItem(TG_PROGRESSO_CONF_KEY)||'{}');}
+function tgProgressoConfPublicar(n,d,etapa){
+ if(perfilLogado!=='TRATADOR'||tgSistema!=='CONFINAMENTO'||![1,2,3,4].includes(Number(n))||!['ingredientes','currais'].includes(etapa))return;
+ try{
+  const lista=d.planoCongelado?.[etapa]||[];if(!lista.length)return;
+  const prefix=etapa==='ingredientes'?'I':'C',dia=tgHomDia();
+  const items=lista.map((v,i)=>({chave:etapa==='ingredientes'?String(v[2]||''):tgOrdemChave(v[0]),feito:Object.prototype.hasOwnProperty.call(d.registros||{},prefix+i)&&Number.isFinite(Number(d.registros[prefix+i]))&&d.registros[prefix+i]!==null&&d.registros[prefix+i]!==''&&Number(d.registros[prefix+i])>=0}));
+  if(items.some(x=>!x.chave)||new Set(items.map(x=>x.chave)).size!==items.length)return;
+  const chave=[dia,n,etapa].join('|'),fila=tgProgressoConfLer();
+  const id='__PROGRESSO_CONF_V1__'+Date.now()+'_'+Math.random().toString(36).slice(2,12);
+  fila[chave]={data_leitura:dia,sistema:'CONTROLE',localizacao:id,realizado_kg:0,previsao_automatica_kg:0,previsao_ajustada_kg:1,motivo:'PROGRESSO_CONF_V1:'+JSON.stringify({dia,trato:Number(n),etapa,previstos:items.map(x=>x.chave),feitos:items.filter(x=>x.feito).map(x=>x.chave)})};
+  localStorage.setItem(TG_PROGRESSO_CONF_KEY,JSON.stringify(fila));
+  if(navigator.onLine)void tgProgressoConfSincronizar();
+ }catch(e){console.warn('PROGRESSO DO PAINEL NÃO SALVO; PESOS OFICIAIS PRESERVADOS',e);}
+}
+async function tgProgressoConfSincronizar(){
+ if(tgProgressoConfOcupado||perfilLogado!=='TRATADOR'||!navigator.onLine||typeof supa==='undefined')return;
+ tgProgressoConfOcupado=true;
+ try{
+  for(const [k,p] of Object.entries(tgProgressoConfLer())){
+   if(p.data_leitura!==tgHomDia()){const f=tgProgressoConfLer();if(f[k]?.localizacao===p.localizacao){delete f[k];localStorage.setItem(TG_PROGRESSO_CONF_KEY,JSON.stringify(f));}continue;}
+   const r=await supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',p.data_leitura).eq('sistema','CONTROLE').eq('localizacao',p.localizacao);
+   if(r.error)throw r.error;
+   if(r.data?.length){if(r.data.length!==1||r.data[0].motivo!==p.motivo)throw Error('PROGRESSO DIVERGENTE');}
+   else{const w=await supa.from('cocho_ajustes_previsao').insert(p);if(w.error)throw w.error;}
+   const atual=tgProgressoConfLer();if(atual[k]?.localizacao===p.localizacao){delete atual[k];localStorage.setItem(TG_PROGRESSO_CONF_KEY,JSON.stringify(atual));}
+  }
+ }catch(e){console.warn('PROGRESSO DO PAINEL PENDENTE (SEM BLOQUEAR TRATOS)',e);}
+ finally{tgProgressoConfOcupado=false;}
+}
+setInterval(()=>{if(typeof perfilLogado!=='undefined'&&perfilLogado==='TRATADOR')void tgProgressoConfSincronizar();},5000);
+window.addEventListener('online',()=>{if(typeof perfilLogado!=='undefined'&&perfilLogado==='TRATADOR')void tgProgressoConfSincronizar();});
 let tgNotaOcupada=false;
 async function tgHomConfirmar(){
  if(tgNotaOcupada)return;
@@ -5768,7 +5804,7 @@ async function tgHomConfirmar(){
  atual.horarios=atual.horarios||{};atual.horarios[prefix+i]=new Date().toISOString();
  if(fase==='ingredientes'&&tgHomLista(n,'ingredientes').length&&tgHomLista(n,'ingredientes').every((x,j)=>Object.prototype.hasOwnProperty.call(atual.registros,'I'+j)))atual.fase='aguardando_distribuicao';
  if(fase==='currais'&&tgHomLista(n,'currais').length&&tgHomLista(n,'currais').every((x,j)=>Object.prototype.hasOwnProperty.call(atual.registros,'C'+j)))atual.fase='concluido';
- try{localStorage.setItem('homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+n,JSON.stringify(atual));tgProdRecuperarNotas();}catch(e){tgNotaAviso('NÃO FOI POSSÍVEL SALVAR LOCALMENTE: '+(e.message||e));return;}if(atual.fase==='concluido')tgMetasPendentes=true;if(['aguardando_distribuicao','concluido'].includes(atual.fase))tgProdFilaAdicionar(n,atual);tgHomLog(fase==='ingredientes'?'INGREDIENTE_CONFIRMADO':'CURRAL_DISTRIBUIDO',{carregamento:n,item:lista[i]?.[0],peso_kg:peso,etapa:atual.fase});if(atual.fase==='concluido'){tgMetasPendentes=true;tgHomAtualizarOpcoes('');tgHomOfflineStatus();}if(atual.fase==='aguardando_distribuicao'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');}else if(atual.fase==='concluido'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';}tgHomRender();if(navigator.onLine)void tgProdSincronizar();
+ try{localStorage.setItem('homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+n,JSON.stringify(atual));tgProdRecuperarNotas();}catch(e){tgNotaAviso('NÃO FOI POSSÍVEL SALVAR LOCALMENTE: '+(e.message||e));return;}tgProgressoConfPublicar(n,atual,fase);if(atual.fase==='concluido')tgMetasPendentes=true;if(['aguardando_distribuicao','concluido'].includes(atual.fase))tgProdFilaAdicionar(n,atual);tgHomLog(fase==='ingredientes'?'INGREDIENTE_CONFIRMADO':'CURRAL_DISTRIBUIDO',{carregamento:n,item:lista[i]?.[0],peso_kg:peso,etapa:atual.fase});if(atual.fase==='concluido'){tgMetasPendentes=true;tgHomAtualizarOpcoes('');tgHomOfflineStatus();}if(atual.fase==='aguardando_distribuicao'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');}else if(atual.fase==='concluido'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';}tgHomRender();if(navigator.onLine)void tgProdSincronizar();
 }
 function tgHomBotaoReiniciar(){return '<button type="button" style="display:block;width:100%;margin-top:18px;background:#fff;color:#9a342a;border:1px solid #cda49f;border-radius:9px;padding:12px;font-weight:700" onclick="tgHomReiniciarTesteSistema()">LIBERAR CARREGAMENTOS PARA NOVO TESTE</button>';}
 function tgHomReiniciarTesteSistema(){
@@ -10768,14 +10804,43 @@ function semiParcial(locais,real,notas){
  }
  return [...porLocal.values()];
 }
+// Último retrato por trato/etapa, sem somar eventos repetidos. Registros oficiais
+// prevalecem; o retrato somente completa o progresso ainda não fechado.
+function confSnapshots(rows,dia){
+ const m=new Map();
+ for(const row of rows||[]){
+  const txt=String(row.motivo||'');if(!txt.startsWith('PROGRESSO_CONF_V1:'))continue;
+  let x;try{x=JSON.parse(txt.slice('PROGRESSO_CONF_V1:'.length));}catch(e){continue;}
+  if(x.dia!==dia||![1,2,3,4].includes(x.trato)||!['ingredientes','currais'].includes(x.etapa)||!Array.isArray(x.previstos)||!Array.isArray(x.feitos)||!x.previstos.length||x.previstos.some(k=>typeof k!=='string'||!k)||x.feitos.some(k=>!x.previstos.includes(k)))continue;
+  const k=x.trato+'|'+x.etapa;if(!m.has(k))m.set(k,x);
+ }
+ return m;
+}
+function confProgress(locais,real,cargas,n,snap){
+ const normal=progress(locais,real,cargas,n)||[0,0],campo='trato_'+n;
+ const a=snap.get(n+'|ingredientes'),b=snap.get(n+'|currais');
+ const c=cargas.find(x=>String(x.carga)===String(n));
+ if(a){const esperados=new Set(a.previstos),feitos=new Set(a.feitos);
+  for(const i of c?.tratos_carregamento_ingredientes||[])if(valid(i.carregado_kg)&&esperados.has(String(i.insumo_id)))feitos.add(String(i.insumo_id));
+  normal[0]=Math.round(100*feitos.size/esperados.size);
+ }
+ if(b){
+  const permitidos=new Set(locais.map(l=>key(l.nome))),esperados=new Set(b.previstos.map(key).filter(k=>permitidos.has(k))),feitos=new Set(b.feitos.map(key).filter(k=>esperados.has(k)));
+  for(const l of locais)if(Number(l.divisao[n-1])>0||real.some(r=>key(r.localizacao)===key(l.nome)&&valid(r[campo])))esperados.add(key(l.nome));
+  for(const r of real)if(esperados.has(key(r.localizacao))&&valid(r[campo]))feitos.add(key(r.localizacao));
+  if(esperados.size)normal[1]=Math.round(100*feitos.size/esperados.size);
+ }
+ return normal;
+}
 function bar(v,color){return '<div style="display:flex;align-items:center;gap:4px;min-width:0"><div style="flex:1;height:6px;background:#e4ece8;border-radius:5px;overflow:hidden"><div style="height:100%;width:'+v+'%;background:'+color+'"></div></div><span style="width:29px;text-align:right">'+v+'%</span></div>'}
 async function refresh(){
  const el=document.getElementById('dashExecRows');if(!el||!document.getElementById('dashboard')?.classList.contains('active')||busy||typeof supa==='undefined')return;
  busy=true;const dia=trHojeISO();document.getElementById('dashExecData').textContent=dia.split('-').reverse().join('/');
  try{
- const [r,c,l,g,ns]=await Promise.all([supa.from('tratos_realizados').select('sistema,localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia),supa.from('tratos_carregamentos').select('sistema,carga,tratos_carregamento_ingredientes(previsto_kg,carregado_kg)').eq('data_trato',dia),supa.from('semi_leituras_cocho').select('localizacao,total_previsto').eq('data_leitura',dia),supa.from('tratos_configuracao_currais').select('localizacao,recebe_dieta'),supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',dia).eq('sistema','CONTROLE').like('motivo','NOTA_DISTRIB_SEMI:%')]);
+ const [r,c,l,g,ns,pc]=await Promise.all([supa.from('tratos_realizados').select('sistema,localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia),supa.from('tratos_carregamentos').select('sistema,carga,tratos_carregamento_ingredientes(insumo_id,previsto_kg,carregado_kg)').eq('data_trato',dia),supa.from('semi_leituras_cocho').select('localizacao,total_previsto').eq('data_leitura',dia),supa.from('tratos_configuracao_currais').select('localizacao,recebe_dieta'),supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',dia).eq('sistema','CONTROLE').like('motivo','NOTA_DISTRIB_SEMI:%'),supa.from('cocho_ajustes_previsao').select('id,motivo').eq('data_leitura',dia).eq('sistema','CONTROLE').like('motivo','PROGRESSO_CONF_V1:%').order('id',{ascending:false})]);
  for(const q of [r,c,l,g,ns])if(q.error)throw q.error;
  const conf=await trLocaisConfinamentoOficiais(dia).catch(()=>null);
+ const snapshots=confSnapshots(pc.error?[]:pc.data,dia);
  const disabled=new Set((g.data||[]).filter(x=>x.recebe_dieta===false).map(x=>key(x.localizacao)));
  const semi=(l.data||[]).filter(x=>Number(x.total_previsto)>0&&!disabled.has(key(x.localizacao))&&!(dia>='2026-12-01'&&key(x.localizacao)==='PASTO A1 LD CONF')).map(x=>({nome:x.localizacao,divisao:[Number(x.total_previsto),0,0,0]}));
  let html='';for(const [label,locais,sis,n] of [...[1,2,3,4].map(n=>[n+'º TRATO',conf,'CONFINAMENTO',n]),['SEMI',semi,'SEMI',1]]){
@@ -10783,7 +10848,7 @@ async function refresh(){
  const match=x=>sis==='SEMI'?['SEMI','SEMICONFINAMENTO'].includes(x.sistema):x.sistema===sis;
  const oficiais=(r.data||[]).filter(match);
  const realizados=sis==='SEMI'?semiParcial(locais,oficiais,ns.data):oficiais;
- const v=progress(locais,realizados,(c.data||[]).filter(match),n);if(!v)continue;
+ const v=sis==='SEMI'?progress(locais,realizados,(c.data||[]).filter(match),n):confProgress(locais,realizados,(c.data||[]).filter(match),n,snapshots);if(!v)continue;
  html+='<div style="display:grid;grid-template-columns:65px 1fr 1fr;gap:8px;align-items:center;margin:3px 0"><b>'+label+'</b>'+bar(v[0],'#087052')+bar(v[1],'#28a57c')+'</div>';
  }
  el.innerHTML=html||'Sem previsão disponível para hoje.';

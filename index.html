@@ -466,6 +466,47 @@ async function trConsultarSobraEntrada(d,sis){
  const n=Number(q.data?.[0]?.quantidade_kg||0);if(!Number.isFinite(n)||n<0)throw Error('SOBRA INVÁLIDA NO BANCO');return n;
 }
 
+// FECHAMENTO NUTRICIONAL: a grade do dia determina o que realmente era exigido.
+function nutriSistemasCompletosDaGrade(tratos,configuracoes,grade){
+ const norm=consumoNorm, chave=(si,loc)=>norm(si)+'|'+norm(loc);
+ const feitos=new Map(), duplicados=new Set();
+ for(const t of tratos){const k=chave(t.sistema,t.localizacao);if(feitos.has(k))duplicados.add(k);feitos.set(k,t);}
+ const cfg=new Map(configuracoes.map(x=>[norm(x.localizacao),x.percentuais]));
+ const sistemas=new Set(tratos.map(t=>norm(t.sistema)));
+ const valido=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));
+ const completo=(t,ps)=>!!t&&Array.isArray(ps)&&ps.length===4&&ps.every((p,i)=>Number(p)<=0||valido(t['trato_'+(i+1)]));
+ const resultado=new Set();
+ for(const si of sistemas){
+  const rows=tratos.filter(t=>norm(t.sistema)===si);
+  if(rows.some(t=>duplicados.has(chave(si,t.localizacao))))continue;
+  if(grade){
+   const esperados=Object.entries(grade.registros||{}).filter(([k,x])=>norm(x.__sistema)===si&&x.comDieta!==false&&Number(x.total)>0);
+   if(!esperados.length)continue;
+   const ok=esperados.every(([k,x])=>{
+    const ps=x.__previsao_exibida||x.__tratos_ajustados;
+    return Array.isArray(ps)&&ps.length===4&&ps.every(valido)&&ps.some(p=>Number(p)>0)&&completo(feitos.get(chave(si,x.__local||k)),ps);
+   });
+   if(ok&&rows.every(t=>{
+    if(esperados.some(([k,x])=>norm(x.__local||k)===norm(t.localizacao)))return true;
+    if([1,2,3,4].every(i=>!valido(t['trato_'+i])||Number(t['trato_'+i])===0))return true;
+    // Local acrescentado manualmente depois da grade (ex.: B4 em 04/12):
+    // só aceitar quando todos os tratos da configuração estão realizados.
+    const ps=si==='SEMI'?[100,0,0,0]:cfg.get(norm(t.localizacao));
+    return Array.isArray(ps)&&ps.some(p=>Number(p)>0)&&completo(t,ps);
+   }))resultado.add(si);
+  }else if(rows.every(t=>{const ps=si==='SEMI'?[100,0,0,0]:cfg.get(norm(t.localizacao));return Array.isArray(ps)&&ps.some(p=>Number(p)>0)&&completo(t,ps);})){resultado.add(si);}
+ }
+ return resultado;
+}
+async function nutriSistemasCompletos(dia,tratos,configuracoes){
+ const r=await supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',dia).eq('sistema','CONTROLE').like('motivo','TRATOS_ESTADO:%').order('id',{ascending:false}).limit(1);
+ if(r.error)throw r.error;
+ let grade=null;
+ if(r.data?.length){grade=JSON.parse(r.data[0].motivo.slice('TRATOS_ESTADO:'.length));if(grade.dia!==dia||!grade.registros)throw Error('GRADE NUTRICIONAL INVÁLIDA EM '+dia);}
+ // Nas datas operacionais com grade oficial, não inferir conclusão pela configuração atual.
+ if(!grade&&dia>='2026-12-04')return new Set();
+ return nutriSistemasCompletosDaGrade(tratos,configuracoes,grade);
+}
 async function nutriGravarDiariasHistoricas(dia){
  const [tr,lc,sl,cur,h,ja,configTratos]=await Promise.all([
   supa.from('tratos_realizados').select('localizacao,sistema,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia),
@@ -484,18 +525,8 @@ async function nutriGravarDiariasHistoricas(dia){
  for(const x of lc.data||[]){const c=codigo.get(String(x.curral_id));if(!c)continue;animais.set(norm(/^[AB][1-5]$/.test(c)?'BAIA '+c:c),Number(x.quantidade_bois));}
  for(const x of sl.data||[])animais.set(norm(x.localizacao),Number(x.quantidade_bois));
  const custos={};for(const x of h.data||[]){const k=norm(x.sistema);const c=custos[k]??={custo:0,ms:0,kg:0};c.custo+=Number(x.custo_ingrediente)||0;c.ms+=Number(x.ms_kg)||0;c.kg+=Number(x.carregado_kg)||0;}
- // Segurança: um custo diário nunca pode ser fechado enquanto houver trato configurado pendente.
- // Percentual zero = trato não aplicável; valor 0 registrado = trato realizado válido.
- const normConfigTrato=x=>norm(x).replace(/[^A-Z0-9]/g,'').replace(/^BAIA(?=[AB][1-5]$)/,'');
- const confMap=new Map((configTratos.data||[]).map(c=>[normConfigTrato(c.localizacao),c.percentuais]));
- const completos=(tr.data||[]).every(t=>{
-  const sistema=norm(t.sistema);
-  const percentuais=sistema==='SEMI'?[100,0,0,0]:confMap.get(normConfigTrato(t.localizacao));
-  if(!Array.isArray(percentuais)||percentuais.length!==4)return false;
-  return percentuais.every((pct,i)=>Number(pct)<=0||(t['trato_'+(i+1)]!==null&&t['trato_'+(i+1)]!==undefined&&t['trato_'+(i+1)]!==''&&Number.isFinite(Number(t['trato_'+(i+1)]))));
- });
- if(!completos){console.warn('DIÁRIAS NÃO FECHADAS: TRATOS CONFIGURADOS PENDENTES EM',dia);return 0;}
- const faltam=(tr.data||[]).filter(x=>!(ja.data||[]).some(y=>norm(y.localizacao)===norm(x.localizacao)&&norm(y.sistema)===norm(x.sistema)));
+ const sistemas=await nutriSistemasCompletos(dia,tr.data||[],configTratos.data||[]);
+ const faltam=(tr.data||[]).filter(x=>sistemas.has(norm(x.sistema))&&!(ja.data||[]).some(y=>consumoNorm(y.localizacao)===consumoNorm(x.localizacao)&&norm(y.sistema)===norm(x.sistema)));
  if(!faltam.length)return 0;
  // Não inventar preços: para sobra usar última média histórica disponível antes da data.
  const precisaMedia=faltam.some(x=>{const c=custos[norm(x.sistema)];return !c||c.kg<=0;});
@@ -508,7 +539,7 @@ async function nutriGravarDiariasHistoricas(dia){
  }
  const linhas=[];
  for(const x of faltam){
-  const si=norm(x.sistema),local=norm(x.localizacao),kg=[1,2,3,4].reduce((v,i)=>v+(Number(x['trato_'+i])||0),0);
+  const si=norm(x.sistema),local=consumoNorm(x.localizacao),kg=[1,2,3,4].reduce((v,i)=>v+(Number(x['trato_'+i])||0),0);
   // Movimentação 27/10: A1 recebeu 64 animais de B3; A5 recebeu 16 de A1.
   // A leitura anterior à transferência não pode ser o divisor da diária.
   const n=dia==='2026-10-27'&&si==='CONFINAMENTO'&&local==='BAIA A1'?64:dia==='2026-10-27'&&si==='CONFINAMENTO'&&local==='BAIA A5'?16:animais.get(local);
@@ -520,14 +551,15 @@ async function nutriGravarDiariasHistoricas(dia){
   linhas.push({data_trato:dia,sistema:x.sistema,localizacao:x.localizacao,quantidade_animais:n,mn_distribuida_kg:kg,ms_distribuida_kg:Number(ms.toFixed(3)),custo_distribuido:Number(custo.toFixed(2)),custo_diaria_cabeca:Number(diariaCustoEfetivoOficial(dia>='2026-11-27'?ms:kg,n,dia>='2026-11-27'?custoKgMs:m.custo/m.kg).toFixed(4)),origem_calculo:dia>='2026-11-27'?'CUSTO_MS_HISTORICO':(c&&c.kg>0?'CUSTO_INGREDIENTES_HISTORICO':'MEDIA_HISTORICA_MS_SOBRA_VAGAO'),fechado:true});
  }
  // Não reescrever históricos existentes nem duplicar registros.
- if(!linhas.length)return 0;
- const salvo=await supa.from('nutri_custos_diarios').insert(linhas);
- if(salvo.error)throw new Error('DIÁRIAS NÃO GRAVADAS EM '+dia+': '+salvo.error.message);
+ if(linhas.length){
+  const salvo=await supa.from('nutri_custos_diarios').upsert(linhas,{onConflict:'data_trato,sistema,localizacao',ignoreDuplicates:true});
+  if(salvo.error)throw new Error('DIÁRIAS NÃO GRAVADAS EM '+dia+': '+salvo.error.message);
+ }
  const conf=await supa.from('nutri_custos_diarios').select('sistema,localizacao').eq('data_trato',dia);
  if(conf.error)throw new Error('NÃO FOI POSSÍVEL CONFERIR A GRAVAÇÃO DE '+dia+': '+conf.error.message);
  const normConf=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
- const naoGravadas=linhas.filter(x=>!(conf.data||[]).some(y=>normConf(y.sistema)===normConf(x.sistema)&&normConf(y.localizacao)===normConf(x.localizacao)));
- if(naoGravadas.length)throw new Error('GRAVAÇÃO INCOMPLETA EM '+dia+': '+naoGravadas.length+' CURRAIS SEM REGISTRO OFICIAL.');
+ const naoGravadas=faltam.filter(x=>!(conf.data||[]).some(y=>normConf(y.sistema)===normConf(x.sistema)&&consumoNorm(y.localizacao)===consumoNorm(x.localizacao)));
+ if(naoGravadas.length)throw new Error('GRAVAÇÃO INCOMPLETA EM '+dia+': '+naoGravadas.map(x=>x.localizacao).join(', ')+' — CONFERIR LOTAÇÃO E CUSTOS DOS INGREDIENTES.');
  return linhas.length;
 }
 
@@ -798,7 +830,7 @@ async function diariasHistorico(){
   for(const si of ['CONFINAMENTO','SEMI']){
    const locais=[...new Set([...rows.filter(x=>norm(x.sistema)===si).map(x=>norm(x.localizacao)),...tratos.filter(x=>norm(x.sistema)===si).map(x=>norm(x.localizacao)),...Object.keys(MEDIA_HISTORICA_REFERENCIA_22_10).filter(k=>k.startsWith(si+'|')).map(k=>k.slice(si.length+1))])].sort((a,b)=>a.localeCompare(b,'pt-BR'));
    // Apenas locais fisicamente ocupados hoje; nao apaga custos ou medias do historico.
-   const locaisAtivos=locais.filter(local=>((qtdAtiva.get(normLocal(local))||0)>0||(si==='SEMI'&&local==='SAO GUILHERME ACIMA'&&rows.some(x=>norm(x.sistema)==='SEMI'&&norm(x.localizacao)===local&&Number(x.quantidade_animais)>0&&x.data_trato===diasExibidos[0])))&&!(si==='SEMI'&&/^PASTO [AB][12]$/.test(local)));
+   const locaisAtivos=locais.filter(local=>((qtdAtiva.get(normLocal(local))||0)>0||(si==='SEMI'&&local==='SAO GUILHERME ACIMA'&&rows.some(x=>norm(x.sistema)==='SEMI'&&norm(x.localizacao)===local&&Number(x.quantidade_animais)>0&&x.data_trato===diasExibidos[0])))&&!(si==='SEMI'&&(/^PASTO [AB][12]$/.test(local)||local==='PASTO A1 LD CONF')));
    if(si==='SEMI')locaisAtivos.push('KAFE');
    if(!locaisAtivos.length)continue;
    html+='<h3>'+(si==='SEMI'?'SEMICONFINAMENTO':'CONFINAMENTO')+'</h3><div class="diarias-scroll diarias-historico" tabindex="0"><table><thead><tr><th>CURRAL / LOCAL</th><th>DIÁRIA ATUAL</th><th>MÉDIA HISTÓRICA ATÉ 25/10 (R$)</th>';
@@ -924,10 +956,12 @@ async function zooSalvar(){
 // peso de entrada antigo como se fosse peso vivo do lote de hoje.
 let consumoDiaPreparado=[];
 function consumoDataNorm(x){return consumoNorm(x);}
-async function consumoPrepararDia(){
- const el=document.getElementById('consumo_dia_tabela'),st=document.getElementById('consumo_dia_status');
- const dia=document.getElementById('consumo_dia_auto').value;
- consumoDiaPreparado=[];
+async function consumoPrepararDia(diaAutomatico=null){
+ const automatico=typeof diaAutomatico==='string';
+ const el=document.getElementById('consumo_dia_tabela'),st=automatico?{textContent:''}:(document.getElementById('consumo_dia_status')||{textContent:''});
+ const dia=automatico?diaAutomatico:document.getElementById('consumo_dia_auto')?.value;
+ let preparado=[];
+ if(!automatico)consumoDiaPreparado=[];
  if(!dia||dia<'2026-10-19'){st.textContent='REPROCESSAMENTO PERMITIDO SOMENTE A PARTIR DE 19/10/2026.';return;}
  st.textContent='CONSULTANDO TRATOS, DIETAS, ANIMAIS E PARÂMETROS...';
  try{
@@ -958,8 +992,8 @@ async function consumoPrepararDia(){
    const prev=map.get(key);
    map.set(key,{local,si,kg:(prev?.kg||0)+kg,ms:ms[si]||0});
   }
-  consumoDiaPreparado=[...map.values()].sort((a,b)=>a.si.localeCompare(b.si)||a.local.localeCompare(b.local));
-  if(!consumoDiaPreparado.length){st.textContent='SEM TRATOS REALIZADOS NESTA DATA.';el.innerHTML='';return;}
+  preparado=[...map.values()].sort((a,b)=>a.si.localeCompare(b.si)||a.local.localeCompare(b.local));
+  if(!preparado.length){st.textContent='SEM TRATOS REALIZADOS NESTA DATA.';if(!automatico&&el)el.innerHTML='';return [];}
   // Lotação histórica é a fonte de verdade do denominador no dia consultado.
   // Nunca usar a quantidade ATUAL para recalcular uma data passada.
   const lotacaoHistorica=new Map();
@@ -1030,8 +1064,8 @@ async function consumoPrepararDia(){
        + Math.max(0,dias-90)*params.conf_m_acima90;
   };
   let html='<div class="diarias-scroll"><table><thead><tr><th>SISTEMA</th><th>LOCAL</th><th>MN REALIZADA KG</th><th>MS DIETA %</th><th>BOIS (BD)</th><th>PESO VIVO MÉDIO ESTIMADO KG/CAB</th><th>MS %PV</th><th>CONFERÊNCIA</th></tr></thead><tbody>';
-  for(let i=0;i<consumoDiaPreparado.length;i++){
-   const x=consumoDiaPreparado[i],lista=porLocal.get(x.local)||[];
+  for(let i=0;i<preparado.length;i++){
+   const x=preparado[i],lista=porLocal.get(x.local)||[];
    let soma=0,validos=0,pendencias=[];
    // Primeiro calcula o peso médio dos animais com peso válido do MESMO lote.
    // Para animais sem peso, aplica essa média, conforme regra operacional.
@@ -1040,7 +1074,7 @@ async function consumoPrepararDia(){
     const peso=chegadaValida?Number(a.peso_chegada):Number(a.peso_entrada);
     const data=chegadaValida?a.data_chegada:a.data_entrada;
     if(!(peso>0)||!data||data>dia)continue;
-    const sexo=consumoDataNorm(a.sexo);
+    const sexoBruto=consumoDataNorm(a.sexo);const sexo=sexoBruto==='MACHO'?'M':sexoBruto==='FEMEA'?'F':sexoBruto;
     const dias=diff(dia,data);
     // Sexo ausente não invalida a pesagem: usa peso base conhecido, sem ganho arbitrário.
     let incremento=0;
@@ -1072,11 +1106,14 @@ async function consumoPrepararDia(){
    html+='<td id="cons_v_'+i+'">PENDENTE</td>';
    html+='<td>'+(x.pendencias.length?'REVISAR: '+x.pendencias.join(', '):'CALCULADO PELO BD')+'</td></tr>';
   }
-  el.innerHTML=html+'</tbody></table></div>';
+  if(automatico)return preparado;
+  consumoDiaPreparado=preparado;
+  if(el)el.innerHTML=html+'</tbody></table></div>';
   consumoAtualizarCalculos();
-  const pend=consumoDiaPreparado.filter(x=>!(x.qtd>0&&x.pesoMedio>0&&x.ms>0));
+  const pend=preparado.filter(x=>!(x.qtd>0&&x.pesoMedio>0&&x.ms>0));
   st.textContent=pend.length?'CONFERÊNCIA AUTOMÁTICA: '+pend.length+' LOCALIDADES COM DADOS INCOMPLETOS. GRAVAÇÃO BLOQUEADA ATÉ RESOLVER. NÃO SERÃO USADOS PESOS INVENTADOS.':'CÁLCULO AUTOMÁTICO CONFERIDO. VERIFIQUE A TABELA ANTES DE GRAVAR.';
- }catch(e){st.textContent='ERRO: '+String(e.message||e);}
+  return preparado;
+ }catch(e){st.textContent='ERRO: '+String(e.message||e);if(automatico)throw e;return [];}
 }
 function consumoAtualizarCalculos(){
  consumoDiaPreparado.forEach((x,i)=>{
@@ -1114,60 +1151,71 @@ async function consumoReprocessarHistorico(){
  consumoReprocessamentoManual=true;
  const original=el.value;
  try{
-  for(const dia of ['2026-11-19','2026-11-20','2026-11-21','2026-11-22','2026-11-30','2026-12-01','2026-12-02','2026-12-03']){
+  const diasSet=new Set(),erros=[],pendencias=[];
+  for(let inicio=0;inicio<100000;inicio+=1000){
+   const r=await supa.from('tratos_realizados').select('data_trato').gte('data_trato','2026-11-19').lt('data_trato',trHojeISO()).order('data_trato',{ascending:true}).order('id',{ascending:true}).range(inicio,inicio+999);
+   if(r.error)throw r.error;
+   for(const x of r.data||[])diasSet.add(x.data_trato);
+   if((r.data||[]).length<1000)break;
+  }
+  for(const dia of [...diasSet].sort()){
    if(st)st.textContent='PROCESSANDO '+dia+' — APENAS DADOS COMPLETOS...';const vis=document.getElementById('consumo_reprocessamento_visivel');if(vis)vis.textContent='PROCESSANDO '+dia+'...';
-   await nutriGravarDiariasHistoricas(dia);
-   await consumoReconciliarPendentesDia(dia);
+   try{const r=await nutriFecharIndicadores(dia);if(r?.pendenciasPV?.length)pendencias.push(dia+': '+r.pendenciasPV.join(', '));}catch(e){erros.push(dia+': '+String(e.message||e));}
   }
   await consumoHistoricoRender();
-  if(st)st.textContent='REPROCESSAMENTO EXECUTADO. CONFIRA OS PERCENTUAIS GRAVADOS E AS PENDÊNCIAS POR LOCALIDADE.';const vis=document.getElementById('consumo_reprocessamento_visivel');if(vis)vis.textContent='REPROCESSAMENTO CONCLUÍDO. CONFIRA OS PERCENTUAIS NA TABELA.';
+  const msg='REPROCESSAMENTO CONCLUÍDO: '+diasSet.size+' DIAS. '+(erros.length?'ERROS: '+erros.join(' | '):'SEM ERRO DE GRAVAÇÃO. ')+(pendencias.length?' %PV PENDENTE: '+pendencias.join(' | '):'');
+  if(st)st.textContent=msg;const vis=document.getElementById('consumo_reprocessamento_visivel');if(vis)vis.textContent=msg;
  }catch(e){if(st)st.textContent='ERRO NO REPROCESSAMENTO: '+String(e.message||e);const vis=document.getElementById('consumo_reprocessamento_visivel');if(vis)vis.textContent='ERRO: '+String(e.message||e);}
  finally{el.value=original;consumoReprocessamentoManual=false;}
 }
 async function consumoAutoAposTrato(dia){
- const st=document.getElementById('consumo_dia_status');
- const r=await supa.from('tratos_realizados').select('localizacao,sistema,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia);
- if(r.error)throw r.error;
+ const [r,cfg,hist]=await Promise.all([
+  supa.from('tratos_realizados').select('localizacao,sistema,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia),
+  supa.from('tratos_configuracao_currais').select('localizacao,percentuais'),
+  supa.from('nutri_consumo_historico').select('localizacao,indicador,valor').eq('data_referencia',dia)
+ ]);
+ for(const x of [r,cfg,hist])if(x.error)throw x.error;
  if(!r.data?.length)return;
- const cfg=await supa.from('tratos_configuracao_currais').select('localizacao,percentuais');if(cfg.error)throw cfg.error;
- const configMapa=new Map((cfg.data||[]).map(c=>[consumoDataNorm(c.localizacao).replace(/[^A-Z0-9]/g,'').replace(/^BAIA(?=[AB][1-5]$)/,''),c.percentuais]));
- // Registrar MN mesmo quando o %PV depende de dados adicionais; nunca duplicar.
- const hist=await supa.from('nutri_consumo_historico').select('localizacao,indicador').eq('data_referencia',dia);
- if(hist.error)throw hist.error;
- const chave=x=>consumoDataNorm(x.localizacao)+'|'+x.indicador;
- const existentes=new Set((hist.data||[]).map(chave));
- const novos=r.data.filter(x=>{
-  const si=consumoDataNorm(x.sistema),local=consumoDataNorm(x.localizacao);
-  const percentuais=si.includes('SEMI')?[100,0,0,0]:configMapa.get(local.replace(/[^A-Z0-9]/g,'').replace(/^BAIA(?=[AB][1-5]$)/,''));
-  if(!Array.isArray(percentuais)||percentuais.length!==4||!percentuais.some(p=>Number(p)>0))return false;
-  const exigidos=percentuais.flatMap((p,i)=>Number(p)>0?[i+1]:[]);
-  return exigidos.every(n=>x['trato_'+n]!==null&&x['trato_'+n]!==undefined);
- }).map(x=>({data_referencia:dia,localizacao:x.localizacao,indicador:'CONSUMO_KG',valor:[1,2,3,4].reduce((v,n)=>v+Number(x['trato_'+n]??0),0),origem:'SISTEMA'})).filter(x=>!existentes.has(chave(x)));
- if(novos.length){
-  // A chave oficial e (data_referencia, localizacao, indicador).
-  // Tratos podem retornar mais de uma linha para a mesma localidade; consolidar
-  // sem gerar duplicidade no proprio lote e sem sobrescrever historicos fechados.
-  const unicos=new Map();
-  for(const x of novos)unicos.set([x.data_referencia,x.localizacao,x.indicador].join('|'),x);
-  const ins=await supa.from('nutri_consumo_historico').upsert([...unicos.values()],{onConflict:'data_referencia,localizacao,indicador',ignoreDuplicates:true});
-  if(ins.error)throw ins.error;
- }
- // Processar cada localidade fechada de forma independente; uma pendência não bloqueia as demais.
- const fechados=r.data.filter(x=>{
-  const si=consumoDataNorm(x.sistema),local=consumoDataNorm(x.localizacao);
-  const percentuais=si.includes('SEMI')?[100,0,0,0]:configMapa.get(local.replace(/[^A-Z0-9]/g,'').replace(/^BAIA(?=[AB][1-5]$)/,''));
-  if(!Array.isArray(percentuais)||percentuais.length!==4||!percentuais.some(p=>Number(p)>0))return false;
-  const exigidos=percentuais.flatMap((p,i)=>Number(p)>0?[i+1]:[]);
-  return exigidos.every(n=>x['trato_'+n]!==null&&x['trato_'+n]!==undefined);
- });
- window.__consumoFechados=new Set(fechados.map(x=>consumoDataNorm(x.localizacao).replace(/^([AB][1-5])$/,'BAIA $1')));
+ const sistemas=await nutriSistemasCompletos(dia,r.data,cfg.data||[]);
+ const fechados=r.data.filter(x=>sistemas.has(consumoNorm(x.sistema)));
  if(!fechados.length)return;
- const input=document.getElementById('consumo_dia_auto');
- if(!input)return;
- input.value=dia;
- await consumoPrepararDia();
- if(!consumoDiaPreparado.length){delete window.__consumoFechados;return;}
- try{await consumoGravarDia();}finally{delete window.__consumoFechados;}
+ const chave=x=>consumoNorm(x.localizacao)+'|'+x.indicador;
+ const existentes=new Map((hist.data||[]).map(x=>[chave(x),x]));
+ const soma=x=>[1,2,3,4].reduce((v,n)=>v+Number(x['trato_'+n]??0),0);
+ const novos=fechados.map(x=>({data_referencia:dia,localizacao:consumoNorm(x.localizacao),indicador:'CONSUMO_KG',valor:soma(x),origem:'SISTEMA'})).filter(x=>!existentes.has(chave(x)));
+ const gravar=async linhas=>{if(!linhas.length)return;const ins=await supa.from('nutri_consumo_historico').upsert(linhas,{onConflict:'data_referencia,localizacao,indicador',ignoreDuplicates:true});if(ins.error)throw ins.error;};
+ await gravar(novos);
+ const faltam=new Set(fechados.filter(x=>!existentes.has(consumoNorm(x.localizacao)+'|PERCENTUAL_PV_MS')).map(x=>consumoNorm(x.localizacao)));
+ const pendentes=[];
+ if(faltam.size){
+  const preparado=await consumoPrepararDia(dia);
+  const pv=[];
+  for(const x of preparado||[]){if(!faltam.has(consumoNorm(x.local))||!sistemas.has(x.si))continue;
+   if(x.kg===0||(x.qtd>0&&x.pesoMedio>0&&x.ms>0))pv.push({data_referencia:dia,localizacao:x.local,indicador:'PERCENTUAL_PV_MS',valor:x.kg===0?0:x.kg*x.ms/(x.qtd*x.pesoMedio),origem:'SISTEMA'});
+   else pendentes.push(x.local);
+  }
+  await gravar(pv);
+ }
+ const conf=await supa.from('nutri_consumo_historico').select('localizacao,indicador,valor').eq('data_referencia',dia);
+ if(conf.error)throw conf.error;
+ const salvos=new Map((conf.data||[]).map(x=>[chave(x),x]));
+ const divergentes=fechados.filter(x=>{const v=salvos.get(consumoNorm(x.localizacao)+'|CONSUMO_KG');return !v||Math.abs(Number(v.valor)-soma(x))>.001;});
+ if(divergentes.length)throw Error('CONSUMO HISTÓRICO DIVERGENTE EM '+dia+': '+divergentes.map(x=>x.localizacao).join(', ')+' — REVISÃO NECESSÁRIA, NÃO SOBRESCRITO.');
+ const faltantes=fechados.filter(x=>!salvos.has(consumoNorm(x.localizacao)+'|PERCENTUAL_PV_MS'));
+ return {pendenciasPV:faltantes.map(x=>x.localizacao)};
+}
+// Falha em uma etapa não interrompe a outra; proteção contra execução concorrente no mesmo navegador.
+const nutriFechamentosEmCurso=new Map();
+function nutriFecharIndicadores(dia){
+ if(nutriFechamentosEmCurso.has(dia))return nutriFechamentosEmCurso.get(dia);
+ const trabalho=(async()=>{
+  const erros=[];let resultado;
+  try{await nutriGravarDiariasHistoricas(dia);}catch(e){erros.push('DIÁRIAS: '+String(e.message||e));}
+  try{resultado=await consumoAutoAposTrato(dia);}catch(e){erros.push('CONSUMO: '+String(e.message||e));}
+  if(erros.length)throw Error(erros.join(' | '));
+  return resultado;
+ })().finally(()=>nutriFechamentosEmCurso.delete(dia));
+ nutriFechamentosEmCurso.set(dia,trabalho);return trabalho;
 }
 async function consumoGravarDia(){
  const st=document.getElementById('consumo_dia_status');
@@ -5528,7 +5576,14 @@ async function tgHomConfirmarSobra(){
   localStorage.setItem(tgHomSobraKey(),JSON.stringify({tipo:'SOBRA_FINAL_VAGAO',data_referencia:dia,sistema,existe:peso>0,quantidade_kg:peso,total_carregado_kg:resumo.carregado,total_distribuido_kg:resumo.distribuido,diferenca_calculada_kg:resumo.diferenca,origem:'SUPABASE_FECHAMENTO_CONFIRMADO'}));
   tgHomLog('SOBRA_FINAL_VAGAO_CONFIRMADA',{existe:escolha==='sim',peso_kg:peso,confirmado_supabase:true});
   tgHomRender();tgHomOfflineStatus();
-  try{await nutriGravarDiariasHistoricas(dia);await consumoAutoAposTrato(dia);}catch(e){console.warn('FECHAMENTO SALVO; INDICADORES PENDENTES',e);if(erro)erro.textContent='SOBRA SALVA; INDICADORES PENDENTES: '+String(e.message||e);}
+  try{
+   const ontem=new Date(dia+'T12:00:00Z');ontem.setUTCDate(ontem.getUTCDate()-1);
+   const diaAnterior=ontem.toISOString().slice(0,10),falhas=[];
+   for(const data of [dia,...(diaAnterior>='2026-12-04'?[diaAnterior]:[])]){
+    try{await nutriFecharIndicadores(data);}catch(e){falhas.push(data+': '+String(e.message||e));}
+   }
+   if(falhas.length)throw Error(falhas.join(' | '));
+  }catch(e){console.warn('FECHAMENTO SALVO; INDICADORES PENDENTES',e);if(erro)erro.textContent='SOBRA SALVA; INDICADORES PENDENTES: '+String(e.message||e);}
  }catch(e){if(erro)erro.textContent='NÃO FOI POSSÍVEL CONFIRMAR NO SUPABASE: '+String(e.message||e);if(botao)botao.disabled=false;}
 }
 function tgHomContador(numero,fase){
@@ -7350,9 +7405,7 @@ async function tratosSalvarDistribuicao(){
   // Se a verificação falhar, a distribuição permanece salva e o erro é sinalizado.
   if(trData()>='2026-10-19') {
    try {
-     await nutriGravarDiariasHistoricas(trData());
-     if(typeof consumoAutoAposTrato==='function') await consumoAutoAposTrato(trData());
-     else console.warn('Cálculo %PV indisponível nesta versão; trato gravado no Supabase.');
+     await nutriFecharIndicadores(trData());
    }catch(autoErro){
      console.warn('Trato salvo; falha apenas no cálculo %PV:',autoErro);
      trToast('TRATO SALVO. %PV PENDENTE: '+String(autoErro.message||autoErro),true);

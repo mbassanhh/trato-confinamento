@@ -3869,15 +3869,19 @@ async function renderDashboardEstoque(){
     if(!inicio||!/^\d{4}-\d{2}-\d{2}$/.test(saida)||saida<inicio)continue;
     if(!vendidosPor.has(local))vendidosPor.set(local,[]);
     vendidosPor.get(local).push(x);
-    // Média ponderada pelos dias individuais do ciclo da saída.
-    const pe=Number(x.peso_entrada),ps=Number(x.peso_saida),dias=Number(x.qtd_dias);
-    const entrada=String(x.data_entrada||'').slice(0,10);
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(entrada)||entrada>saida||
-       x.peso_entrada==null||x.peso_saida==null||x.qtd_dias==null||
-       !Number.isFinite(pe)||pe<=0||!Number.isFinite(ps)||ps<=0||
-       !Number.isFinite(dias)||dias<=0)continue;
+    // GMD histórico gravado na saída tem prioridade; média por cabeça.
+    let gmd=x.gmd==null||x.gmd===''?NaN:Number(x.gmd);
+    if(!Number.isFinite(gmd)){
+     const pe=Number(x.peso_entrada),ps=Number(x.peso_saida),dias=Number(x.qtd_dias);
+     const entrada=String(x.data_entrada||'').slice(0,10);
+     if(!/^\d{4}-\d{2}-\d{2}$/.test(entrada)||entrada>saida||
+        x.peso_entrada==null||x.peso_saida==null||x.qtd_dias==null||
+        !Number.isFinite(pe)||pe<=0||!Number.isFinite(ps)||ps<=0||
+        !Number.isFinite(dias)||dias<=0)continue;
+     gmd=(ps-pe)/dias;
+    }
     if(!gmds.has(local))gmds.set(local,[]);
-    gmds.get(local).push({ganho:ps-pe,dias});
+    gmds.get(local).push(gmd);
   }
   const entradasAtuais=new Map();
   (ativos.data||[]).forEach(x=>{const n=norm(x.localizacao),d=x.data_entrada;if(!entradasAtuais.has(n))entradasAtuais.set(n,[]);if(d)entradasAtuais.get(n).push(String(d));});
@@ -3948,7 +3952,7 @@ async function renderDashboardEstoque(){
   controleApresCache={ativos:ativos.data||[],ordem:[...semiUnicos,...confUnicos,...arrUnicos],categoriasOrdem,categoriasLabel,norm,tratamentos:(!trat.error?(trat.data||[]):[]),reforcosDados:(!vac.error?vacAtuais:[])};
   const card=(nome,isConf)=>{
    const qtd=mapa.get(nome)||0;let extra='';
-   if(isConf && qtd>0){const gs=gmds.get(nome)||[],gm=(gs.length?gs.reduce((a,b)=>a+b.ganho,0)/gs.reduce((a,b)=>a+b.dias,0):null);const al=(ativos.data||[]).filter(x=>norm(x.localizacao)===nome);const pesos=al.map(x=>Number(x.peso_entrada)).filter(x=>Number.isFinite(x)&&x>0);const pesoMed=pesos.length?pesos.reduce((a,b)=>a+b,0)/pesos.length:null;const ds=al.map(x=>x.data_entrada).filter(Boolean).sort();const hoje=new Date();hoje.setHours(12,0,0,0);const diasCiclos=al.map(x=>x.data_entrada?Math.max(0,Math.round((hoje-new Date(String(x.data_entrada)+'T12:00:00'))/86400000)):null).filter(Number.isFinite);const diasCiclo=diasCiclos.length?diasCiclos.reduce((a,b)=>a+b,0)/diasCiclos.length:null;const temMovimentacao=al.some(x=>(Number(x.dias_acumulados_confinamento)||0)>0);const diasTotais=al.map(x=>{if(!x.data_entrada)return null;const dc=Math.max(0,Math.round((hoje-new Date(String(x.data_entrada)+'T12:00:00'))/86400000));return dc+(Number(x.dias_acumulados_confinamento)||0)}).filter(Number.isFinite);const diasTotal=diasTotais.length?diasTotais.reduce((a,b)=>a+b,0)/diasTotais.length:null;const taxaEstimada=al.map(x=>{const feminino=/^(F|FEMEA|FÊMEA|FEMININO)$/i.test(String(x.sexo||'').trim());if(feminino)return taxaZoo('conf_f',1.1);if(!x.data_entrada)return null;const dc=Math.max(0,Math.round((hoje-new Date(String(x.data_entrada)+'T12:00:00'))/86400000));return dc<=20?taxaZoo('conf_m_ate20',1.1):dc<=40?taxaZoo('conf_m_21a40',1.2):dc<=90?taxaZoo('conf_m_41a90',1.4):taxaZoo('conf_m_acima90',1.0)}).filter(v=>v!==null);const gmdEstimado=taxaEstimada.length?taxaEstimada.reduce((a,b)=>a+b,0)/taxaEstimada.length:null;const projs=projecaoSaidaConfinamento(nome,ativos.data||[],norm);const cd=ultimosCustos.get(nome);const mediaDiaria=mediasDiarias.get(nome);const custoValor=mediaDiaria&&mediaDiaria.dias>0?mediaDiaria.soma/mediaDiaria.dias:NaN;const consumoValor=cd&&Number(cd.quantidade_animais)>0?Number(cd.mn_distribuida_kg)/Number(cd.quantidade_animais):NaN;const dataCusto=cd?.data_trato?String(cd.data_trato).split('-').reverse().join('/'):'';extra=`<div style="margin-top:8px;font-size:10px;line-height:1.9;color:#59636b">
+   if(isConf && qtd>0){const gs=gmds.get(nome)||[],gm=(gs.length?gs.reduce((a,b)=>a+b,0)/gs.length:null);const al=(ativos.data||[]).filter(x=>norm(x.localizacao)===nome);const pesos=al.map(x=>Number(x.peso_entrada)).filter(x=>Number.isFinite(x)&&x>0);const pesoMed=pesos.length?pesos.reduce((a,b)=>a+b,0)/pesos.length:null;const ds=al.map(x=>x.data_entrada).filter(Boolean).sort();const hoje=new Date();hoje.setHours(12,0,0,0);const diasCiclos=al.map(x=>x.data_entrada?Math.max(0,Math.round((hoje-new Date(String(x.data_entrada)+'T12:00:00'))/86400000)):null).filter(Number.isFinite);const diasCiclo=diasCiclos.length?diasCiclos.reduce((a,b)=>a+b,0)/diasCiclos.length:null;const temMovimentacao=al.some(x=>(Number(x.dias_acumulados_confinamento)||0)>0);const diasTotais=al.map(x=>{if(!x.data_entrada)return null;const dc=Math.max(0,Math.round((hoje-new Date(String(x.data_entrada)+'T12:00:00'))/86400000));return dc+(Number(x.dias_acumulados_confinamento)||0)}).filter(Number.isFinite);const diasTotal=diasTotais.length?diasTotais.reduce((a,b)=>a+b,0)/diasTotais.length:null;const taxaEstimada=al.map(x=>{const feminino=/^(F|FEMEA|FÊMEA|FEMININO)$/i.test(String(x.sexo||'').trim());if(feminino)return taxaZoo('conf_f',1.1);if(!x.data_entrada)return null;const dc=Math.max(0,Math.round((hoje-new Date(String(x.data_entrada)+'T12:00:00'))/86400000));return dc<=20?taxaZoo('conf_m_ate20',1.1):dc<=40?taxaZoo('conf_m_21a40',1.2):dc<=90?taxaZoo('conf_m_41a90',1.4):taxaZoo('conf_m_acima90',1.0)}).filter(v=>v!==null);const gmdEstimado=taxaEstimada.length?taxaEstimada.reduce((a,b)=>a+b,0)/taxaEstimada.length:null;const projs=projecaoSaidaConfinamento(nome,ativos.data||[],norm);const cd=ultimosCustos.get(nome);const mediaDiaria=mediasDiarias.get(nome);const custoValor=mediaDiaria&&mediaDiaria.dias>0?mediaDiaria.soma/mediaDiaria.dias:NaN;const consumoValor=cd&&Number(cd.quantidade_animais)>0?Number(cd.mn_distribuida_kg)/Number(cd.quantidade_animais):NaN;const dataCusto=cd?.data_trato?String(cd.data_trato).split('-').reverse().join('/'):'';extra=`<div style="margin-top:8px;font-size:10px;line-height:1.9;color:#59636b">
 <div><span style="color:#315d4b;font-weight:800">PESO ENTRADA MÉDIO:</span> <strong>${pesoMed===null?'—':pesoMed.toFixed(1)+' kg'}</strong></div>
 ${temMovimentacao?`<div><span style="color:#315d4b;font-weight:800">DIAS TOTAL CONFINAMENTO:</span> <strong>${diasTotal===null?'—':Math.round(diasTotal)}</strong></div>
 <div><span style="color:#315d4b;font-weight:800">DIAS CICLO ATUAL:</span> <strong>${diasCiclo===null?'—':Math.round(diasCiclo)}</strong></div>`:`<div><span style="color:#315d4b;font-weight:800">DIAS:</span> <strong>${diasCiclo===null?'—':Math.round(diasCiclo)}</strong></div>`}
@@ -9548,6 +9552,10 @@ function relLeilaoAtualImprimir(){
 (function(){
 const el=id=>document.getElementById(id);
 const n=v=>v===null||v===undefined||v===''?null:Number.isFinite(Number(v))?Number(v):null;
+// GMD da venda é a apuração histórica gravada; qtd_dias pode representar somente o ciclo de custo.
+const gmdVenda=x=>{const salvo=n(x.gmd);if(salvo!==null)return salvo;const pe=n(x.peso_entrada),ps=n(x.peso_saida),dias=n(x.qtd_dias);return pe!==null&&pe>0&&ps!==null&&ps>0&&dias!==null&&dias>0?(ps-pe)/dias:null;};
+const gmdsValidos=rows=>rows.map(gmdVenda).filter(v=>v!==null&&Number.isFinite(v));
+const mediaGmd=rows=>{const v=gmdsValidos(rows);return v.length?v.reduce((t,g)=>t+g,0)/v.length:null;};
 const sum=(arr,k)=>arr.reduce((t,x)=>t+(n(x[k])||0),0);
 const avg=(arr,k)=>{const v=arr.map(x=>n(x[k])).filter(x=>x!==null);return v.length?v.reduce((a,b)=>a+b,0)/v.length:null};
 const fmt=(v,d=2)=>v===null||!Number.isFinite(v)?'<span class="va-pendente">—</span>':v.toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -9609,7 +9617,7 @@ window.visaoAbateCarregar=async function(){
  let historico=[];
  if(locais.length){
   for(let ini=0;ini<10000;ini+=500){
-   const h=await supa.from('animais').select('id,localizacao,data_entrada,data_saida,peso_entrada,peso_saida,qtd_dias,status,destino,tipo_evento').eq('status','VENDA').in('localizacao',locais).lte('data_saida',dia).range(ini,ini+499);
+   const h=await supa.from('animais').select('id,localizacao,data_entrada,data_saida,peso_entrada,peso_saida,qtd_dias,gmd,status,destino,tipo_evento').eq('status','VENDA').in('localizacao',locais).lte('data_saida',dia).range(ini,ini+499);
    if(h.error)throw h.error;
    historico.push(...(h.data||[]).filter(x=>!ehLeilao(x.destino,x.tipo_evento,x.localizacao)));if((h.data||[]).length<500)break;
   }
@@ -9617,10 +9625,7 @@ window.visaoAbateCarregar=async function(){
  const parcialPorLocal=new Map();
  for(const local of locais){
   // Média aritmética dos GMDs individuais dos vendidos, ponderada por cabeça.
-  const validos=historico.filter(x=>String(x.localizacao||'').trim().toUpperCase()===local.toUpperCase()).map(x=>{
-   const pe=n(x.peso_entrada),ps=n(x.peso_saida),dias=n(x.qtd_dias);
-   return pe!==null&&pe>0&&ps!==null&&ps>0&&dias!==null&&dias>0?(ps-pe)/dias:null;
-  }).filter(v=>v!==null&&Number.isFinite(v));
+  const validos=gmdsValidos(historico.filter(x=>String(x.localizacao||'').trim().toUpperCase()===local.toUpperCase()));
   parcialPorLocal.set(local,validos.length?validos.reduce((t,v)=>t+v,0)/validos.length:null);
  }
 
@@ -9628,7 +9633,7 @@ window.visaoAbateCarregar=async function(){
  for(const x of animais){const p=pMap.get(x.pesagem_id||'SEM_PESAGEM'),local=String(x.localizacao||'SEM LOCALIDADE').trim().toUpperCase(),cat=String(x.categoria_animal||x.categoria||'SEM CATEGORIA').trim().toUpperCase();const key=local;if(!grupos.has(key))grupos.set(key,{p,local,rows:[]});grupos.get(key).rows.push(x);}
  const dataBR=dia.split('-').reverse().join('/');
  const destino=[...new Set(pesagens.map(x=>x.destino).filter(Boolean))].map(esc).join(' / ');
- const pesoMedio=avg(animais,'peso_saida');const gmdValidos=animais.map(x=>{const pe=n(x.peso_entrada),ps=n(x.peso_saida),dias=n(x.qtd_dias);return pe!==null&&pe>0&&ps!==null&&ps>0&&dias!==null&&dias>0?(ps-pe)/dias:null;}).filter(v=>v!==null&&Number.isFinite(v));const gmdMedio=gmdValidos.length?gmdValidos.reduce((a,b)=>a+b,0)/gmdValidos.length:null;
+ const pesoMedio=avg(animais,'peso_saida');const gmdMedio=mediaGmd(animais);
  let html='<h3 style="margin:0 0 5px">GERAL — '+esc(dataBR)+'</h3><div class="hint">'+destino+'</div>';
  html+='<div class="va-kpis"><div class="va-kpi"><span>ANIMAIS</span><strong>'+animais.length+'</strong></div><div class="va-kpi"><span>PESO MÉDIO GERAL (@)</span><strong>'+fmt(pesoMedio===null?null:pesoMedio/30)+' @</strong></div><div class="va-kpi"><span>GMD MÉDIO GERAL</span><strong>'+fmt(gmdMedio,3)+' kg/dia</strong></div></div>';
  const heads=['LOCALIDADE','QTD','ENTRADA','SAÍDA','PESO SAÍDA @','CARCAÇA','RC %','DIAS','GMD','GMD FINAL BAIA','GDC','DIÁRIA ATUAL','@ PRODUZIDAS','CST @PRODZ','APURADO CONF','VR COMPRA','CST ACUMULADO','VALOR DE VENDA','CUSTO CONF.','RESULTADO'];
@@ -9640,7 +9645,7 @@ window.visaoAbateCarregar=async function(){
 
  const resultadoColorido=(v)=>v===null||!Number.isFinite(v)||v===0?reais(v):'<span style="color:'+(v>0?'#087443':'#b42318')+';font-weight:800">'+reais(v)+'</span>';
  for(const g of [...grupos.values()].sort((x,y)=>x.local.localeCompare(y.local,'pt-BR'))){
- const r=g.rows,ab=g.p?.id?abMap.get(g.p.id):undefined,pe=avg(r,'peso_entrada'),ps=avg(r,'peso_saida'),dias=avg(r,'qtd_dias'),gmd=avg(r.filter(x=>n(x.peso_entrada)>0&&n(x.peso_saida)>0&&n(x.qtd_dias)>0).map(x=>({gmd:(n(x.peso_saida)-n(x.peso_entrada))/n(x.qtd_dias)})),'gmd');
+ const r=g.rows,ab=g.p?.id?abMap.get(g.p.id):undefined,pe=avg(r,'peso_entrada'),ps=avg(r,'peso_saida'),dias=avg(r,'qtd_dias'),gmd=mediaGmd(r);
  const serie=diarioPorLocal.get(g.local)||[];
  let diaria=avg(r,'valor_diaria');
  if(!r.every(x=>n(x.valor_diaria)>0)){try{diaria=(await diariaMediaPeriodoUnificada(g.local,dia))??diaria;}catch(e){console.warn('Diária oficial indisponível na visão do abate',g.local,e);}}
@@ -9699,7 +9704,7 @@ window.visaoAbateCarregar=async function(){
  const valores=[null,r.length,pe,ps,ps===null?null:ps/30,carcKg===null?null:carcKg/15,rc===null?null:rc*100,dias,gmd,gdc,diaria,arrobas,custoArroba,apurado,parcialPorLocal.get(g.local)??null,totalCompra,totalAcum,totalVenda,totalConf,resultado];
  [valores[9],valores[10],valores[11],valores[12],valores[13],valores[14]]=[valores[14],valores[9],valores[10],valores[11],valores[12],valores[13]];
  // Médias por cabeça ponderadas pela quantidade de animais da localidade.
- valores.forEach((v,i)=>{if(i<2||v===null||!Number.isFinite(v))return;const peso=i===15?comprasValidas.length:r.length;mediaColunas[i].soma+=v*peso;mediaColunas[i].peso+=peso;});
+ valores.forEach((v,i)=>{if(i<2||v===null||!Number.isFinite(v))return;const peso=i===15?comprasValidas.length:i===8?gmdsValidos(r).length:r.length;mediaColunas[i].soma+=v*peso;mediaColunas[i].peso+=peso;});
  if(arrobas!==null&&arrobas>0&&custoProducao!==null){custoArrobaNumerador+=custoProducao*r.length;custoArrobaDenominador+=arrobas*r.length;}
  html+='<tr>'+cells.map(c=>'<td>'+c+'</td>').join('')+'</tr>';
  }
@@ -9719,7 +9724,7 @@ window.visaoAbateCarregar=async function(){
  '<div class="va-kpi" style="border-color:'+(!fin.completo||fin.resultado===0?'#ccd':fin.resultado>0?'#9ec5ad':'#dfb3ae')+'"><span>RESULTADO TOTAL</span><strong style="color:'+(!fin.completo||fin.resultado===0?'inherit':fin.resultado>0?'#087443':'#b42318')+'">'+reais(fin.completo?fin.resultado:null)+'</strong></div>'+
  '</div><div class="hint" style="margin:0 0 10px">Resultado = venda − compra − custo acumulado − custo de confinamento. '+fin.completo+' de '+fin.qtd+' animais com cálculo financeiro completo.'+(finCompleto?'':' Valores parciais: existem informações pendentes.')+'</div>';
  html+=painelFin;
- html+='<div class="hint"  style="margin-top:10px">— = informação não cadastrada ou cálculo dependente de informação pendente. Valores médios por cabeça em todas as colunas, inclusive compra, acumulado, venda, custo e resultado; QTD representa a quantidade de animais. Os dados são consultados diretamente no banco, sem alteração dos lançamentos.</div>';
+ html+='<div class="hint"  style="margin-top:10px">— = informação não cadastrada ou cálculo dependente de informação pendente. Valores médios por cabeça em todas as colunas, inclusive compra, acumulado, venda, custo e resultado; QTD representa a quantidade de animais. DIAS = ciclo atual de custo; GMD = valor histórico gravado na venda (cálculo pelos pesos e dias apenas quando não houver GMD gravado). Os dados são consultados diretamente no banco, sem alteração dos lançamentos.</div>';
  box.innerHTML=html;
  }catch(e){box.textContent='Não foi possível carregar a visão do abate: '+String(e.message||e);console.error('Visão do abate:',e);}
 };

@@ -869,10 +869,7 @@ async function diariasHistorico(){
     // DIÁRIA ATUAL: média acumulada das diárias do período; não usar último fechamento.
     // MÉDIA HISTÓRICA permanece separada e não substitui o valor diário atual.
     const dataLimite=(document.getElementById('diarias_data')?.value)||trHojeISO();
-    const serieOficial=new Map();
-    for(const x of validos)if(x.data_trato<=dataLimite)serieOficial.set(x.data_trato,Number(x.custo_diaria_cabeca));
-    for(const [dia,valor] of Object.entries(planilhaLocal))if(dia<=dataLimite&&valor!=null&&Number.isFinite(Number(valor)))serieOficial.set(dia,Number(valor));
-    const atual=mediaDiariaComReferencia(ref,serieOficial,dataLimite);
+    const atual=diariaMediaOficialDosDados(local,dataLimite,{rows,diariasCalculadas},si);
     // Coluna histórica: referência congelada até 25/10, sem incluir novos fechamentos.
     const mediaHistorica=ref&&Number(ref.dias)>0&&Number.isFinite(Number(ref.media))?Number(ref.media):null;
 
@@ -2262,12 +2259,12 @@ body{background:#f4f8f7}
 <section id="leiloes" class="page">
  <div class="panel"><div class="section-head"><div><h2>LEILÕES / LOTES</h2><p>Envie animais ao leilão, acompanhe vendas e retornos. Os animais continuam ATIVOS até a venda.</p></div><span class="tag">CONTROLE DE LOTES</span></div>
  <div class="grid">
-  <div class="field"><label>Origem dos animais</label><select id="lei_origem" onchange="listarCandidatosLeilao()"></select></div>
+  <div class="field"><label>Origem dos animais</label><select id="lei_origem" onchange="listarCandidatosLeilao();leiAtualizarDiariaOrigem()"></select></div>
   <div class="field"><label>Nome do lote / leilão</label><input id="lei_nome" placeholder="EX.: LEILÃO KAFÉ — 14/10/2026"></div>
-  <div class="field"><label>Data da movimentação</label><input type="date" id="lei_data"></div>
-  <div class="field"><label>Diária da origem (R$)</label><input type="number" id="lei_diaria" step="0.01" min="0" placeholder="Em branco = custo pendente"></div>
+  <div class="field"><label>Data da movimentação</label><input type="date" id="lei_data" onchange="leiAtualizarDiariaOrigem()"></div>
+  <div class="field"><label>Diária da origem (R$)</label><input type="text" id="lei_diaria" readonly placeholder="Automática — DIÁRIA ATUAL"></div>
  </div>
- <div class="notice">O custo do ciclo será calculado pela diária da origem × dias (primeiro dia conta, último não). Se a diária estiver em branco, o custo ficará PENDENTE e a data original será mantida para apuração futura.</div>
+ <div class="notice">O custo do ciclo será calculado automaticamente pela DIÁRIA ATUAL oficial da origem × dias (primeiro dia conta, último não). Sem diária oficial ou data de entrada válida, o envio fica bloqueado para conferência.</div>
  <div class="form-actions" style="justify-content:flex-start"><button class="btn" onclick="selecionarLeilao(true)">Selecionar todos</button><button class="btn" onclick="selecionarLeilao(false)">Limpar seleção</button><button class="btn primary" id="lei_enviar" onclick="enviarLeilao()">ENVIAR SELECIONADOS AO LEILÃO</button></div>
  <div id="lei_candidatos"></div>
  </div>
@@ -2875,14 +2872,7 @@ function clvLimpar(){clvSelecao.clear();$('clv_msg').textContent='';clvRender();
 function clvRemover(id){clvSelecao.delete(id);clvRender();}
 function clvAlterarData(){const d=$('clv_data').value;if(!d||d>trHojeISO()){ $('clv_data').value=clvDia;return;}clvDia=d;clvMedias.clear();clvRender();}
 async function clvDiariaOficial(local,fim){
- const chave=_normalizaDiaria(local),inicio='2026-10-26';
- const consulta=supa.from('nutri_custos_diarios').select('data_trato,localizacao,quantidade_animais,custo_diaria_cabeca').eq('localizacao',local).gte('data_trato',inicio).lte('data_trato',fim).order('data_trato');
- let timer;try{const r=await Promise.race([consulta,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Tempo limite na consulta de diárias')),15000);})]);if(r.error)throw r.error;
- const serie=new Map();for(const x of r.data||[])if(x.custo_diaria_cabeca!=null&&Number(x.quantidade_animais)>0)serie.set(x.data_trato,Number(x.custo_diaria_cabeca));
- for(const [d,v] of Object.entries(DIARIAS_OFICIAIS_PLANILHA_26_10[chave]||{}))if(d>=inicio&&d<=fim&&Number.isFinite(Number(v)))serie.set(d,Number(v));
- if(!serie.size)throw new Error('Sem diárias oficiais para '+local);
- const ref=MEDIA_HISTORICA_REFERENCIA_22_10['CONFINAMENTO|'+chave]||MEDIA_HISTORICA_REFERENCIA_22_10['SEMI|'+chave]||null;return mediaDiariaComReferencia(ref,serie,fim);
- }finally{clearTimeout(timer);}
+ return diariaMediaPeriodoUnificada(local,fim);
 }
 async function clvRender(){const token=++clvVersao,lista=[...clvSelecao.values()],el=$('clv_resultado');if(!lista.length){el.innerHTML='<div class="empty">Selecione os animais.</div>';return;}el.innerHTML='<div class="empty">Apurando diárias oficiais...</div>';try{await Promise.all([...new Set(lista.map(a=>a.localizacao))].map(async l=>{if(!clvMedias.has(l)){clvMedias.set(l,Promise.resolve().then(()=>clvDiariaOficial(l,clvDia)).catch(e=>{console.error(e);return null;}));} }));const medias=new Map(await Promise.all([...new Set(lista.map(a=>a.localizacao))].map(async l=>[l,await clvMedias.get(l)])));if(token!==clvVersao)return;const rows=lista.map(a=>{const p=clvNum(a.preco_compra),f=clvNum(a.frete),c=clvNum(a.comissao),ac=clvNum(a.custo_acumulado),d=clvNum(medias.get(a.localizacao)),dias=a.data_entrada&&a.data_entrada<=clvDia?diasEntre(a.data_entrada,clvDia):null;const atual=dias===0?0:(dias!=null&&d!=null&&d>0?d*dias:null);const final=[p,f,c,atual].some(v=>v==null)?null:p+f+c+(ac??0)+atual;return {...a,p,f,c,ac:ac??0,atual,dias,final};});const completos=rows.filter(a=>a.final!==null),pesos=rows.map(a=>clvNum(a.peso_entrada)).filter(v=>v>0),total=completos.reduce((s,a)=>s+a.final,0),todos=completos.length===rows.length;el.innerHTML='<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr))">'+[['TOTAL DE ANIMAIS',rows.length],['CUSTO TOTAL DO LOTE',todos?clvMoeda(total):'PENDENTE'],['CUSTO MÉDIO POR ANIMAL',todos?clvMoeda(total/rows.length):'PENDENTE'],['PESO MÉDIO DE ENTRADA',pesos.length?(pesos.reduce((s,v)=>s+v,0)/pesos.length).toLocaleString('pt-BR',{maximumFractionDigits:2})+' kg ('+pesos.length+'/'+rows.length+')':'—']].map(([k,v])=>`<div class="kpi"><span>${k}</span><strong>${v}</strong></div>`).join('')+'</div><p>Data: '+clvEsc(clvDia.split('-').reverse().join('/'))+' | Custos completos: '+completos.length+'/'+rows.length+'. Acumulado ausente = zero, conforme fechamento de venda.</p><div class="table-wrap"><table style="min-width:100%;font-size:10px"><thead><tr>'+['BRINCO','LOCALIDADE','ORIGEM','DATA ENTRADA','PESO ENTRADA','COMPRA','FRETE','COMISSÃO','ACUMULADO','CUSTO ATUAL','DIAS','CUSTO FINAL',''].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(a=>'<tr>'+[a.brinco,a.localizacao,a.origem_compra,a.data_entrada?.split('-').reverse().join('/'),Number(a.peso_entrada)>0?a.peso_entrada:'—',clvMoeda(a.p),clvMoeda(a.f),clvMoeda(a.c),clvMoeda(a.ac),clvMoeda(a.atual),a.dias,clvMoeda(a.final)].map(v=>'<td>'+clvEsc(v)+'</td>').join('')+`<td class="no-print"><button class="btn" data-clv-id="${clvEsc(a.id)}" onclick="clvRemover(this.dataset.clvId)">×</button></td></tr>`).join('')+'</tbody></table></div><p>Custo final = compra + frete + comissão + acumulado + custo atual do ciclo até a data selecionada.</p>';}catch(e){if(token===clvVersao)el.textContent='Erro ao montar lote: '+e.message;}}
 
@@ -2944,18 +2934,33 @@ function gruposAbate(){
 const _cacheDiariasUnificadas=new Map();
 function _normalizaDiaria(x){return String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,' ').replace(/^CONF ([AB])0?([1-5])$/,'BAIA $1$2').replace(/^([AB])0?([1-5])$/,'BAIA $1$2');}
 // Fonte comum de custos: planilha oficial e registros efetivos da própria data.
-async function diariaMediaPeriodoUnificada(local,limite,inicioCiclo){
- const chave=_normalizaDiaria(local),fim=limite||trHojeISO();
- const {rows,diariasCalculadas}=await consultarFonteDiariasOficial();
+// Fonte comum, em memória, da DIÁRIA ATUAL. A tela DIÁRIAS e os relatórios usam a mesma função.
+function diariaMediaOficialDosDados(local,limite,fonte,sistema=null){
  const norm=x=>_normalizaDiaria(x).replace(/^CASINHA CARLINHO$/,'CASINHA CARLINHOS').replace(/^AROREIRA/,'AROEIRA');
- const si=MEDIA_HISTORICA_REFERENCIA_22_10['CONFINAMENTO|'+chave]||/^BAIA |^PASTO [AB][12]$/.test(chave)||rows.some(x=>norm(x.localizacao)===chave&&norm(x.sistema)==='CONFINAMENTO')?'CONFINAMENTO':'SEMI';
- const historico=rows.filter(x=>norm(x.localizacao)===chave&&(norm(x.sistema)===si||(si==='CONFINAMENTO'&&(/^PASTO [AB][12]$/.test(chave)||chave==='PASTO A1 LD CONF')&&norm(x.sistema)==='SEMI'))).map(x=>chave==='BAIA A1'&&x.data_trato==='2026-10-27'&&Number(x.quantidade_animais)===16?{...x,quantidade_animais:64,custo_diaria_cabeca:Number(x.custo_diaria_cabeca)/4}:x);
+ const chave=norm(local),fim=limite||trHojeISO();
+ if(!chave)return null;
+ const {rows,diariasCalculadas}=fonte;
+ const si=sistema||((MEDIA_HISTORICA_REFERENCIA_22_10['CONFINAMENTO|'+chave]||/^BAIA |^PASTO [AB][12]$/.test(chave)||rows.some(x=>norm(x.localizacao)===chave&&norm(x.sistema)==='CONFINAMENTO'))?'CONFINAMENTO':'SEMI');
+ const confMigrado=si==='CONFINAMENTO'&&(/^PASTO [AB][12]$/.test(chave)||chave==='PASTO A1 LD CONF');
+ const pertence=x=>norm(x.localizacao)===chave&&(norm(x.sistema)===si||(confMigrado&&norm(x.sistema)==='SEMI'));
+ const historico=rows.filter(pertence).map(x=>chave==='BAIA A1'&&x.data_trato==='2026-10-27'&&Number(x.quantidade_animais)===16?{...x,quantidade_animais:64,custo_diaria_cabeca:Number(x.custo_diaria_cabeca)/4}:x);
  const datas=new Set(historico.map(x=>x.data_trato));
- for(const x of diariasCalculadas.values())if(norm(x.localizacao)===chave&&norm(x.sistema)===si&&!datas.has(x.data_trato)&&Number(x.quantidade_animais)>0&&Number.isFinite(Number(x.custo_diaria_cabeca)))historico.push(x);
+ for(const x of diariasCalculadas.values())if(pertence(x)&&!datas.has(x.data_trato)&&x.custo_diaria_cabeca!=null&&Number(x.quantidade_animais)>0&&Number.isFinite(Number(x.custo_diaria_cabeca)))historico.push(x);
  const serie=new Map();for(const x of historico)if(x.data_trato<=fim&&x.custo_diaria_cabeca!=null&&Number(x.quantidade_animais)>0&&Number.isFinite(Number(x.custo_diaria_cabeca)))serie.set(x.data_trato,Number(x.custo_diaria_cabeca));
  for(const [d,v] of Object.entries(DIARIAS_OFICIAIS_PLANILHA_26_10[chave]||{}))if(d<=fim&&v!=null&&Number.isFinite(Number(v)))serie.set(d,Number(v));
  const media=mediaDiariaComReferencia(MEDIA_HISTORICA_REFERENCIA_22_10[si+'|'+chave]||null,serie,fim);
  return media===null?null:Math.round((media+Number.EPSILON)*100)/100;
+}
+async function diariaMediaPeriodoUnificada(local,limite,inicioCiclo){
+ const fonte=await consultarFonteDiariasOficial();
+ return diariaMediaOficialDosDados(local,limite,fonte);
+}
+// Apuração do ciclo: sem diária oficial ou data válida, custo PENDENTE (não zero).
+function custoAtualCicloLeilao(dias,diaria){
+ if(dias===null||dias===undefined||!Number.isFinite(dias)||dias<0)return null;
+ if(dias===0)return 0;
+ if(!Number.isFinite(diaria)||diaria<=0)return null;
+ return Math.round((dias*diaria+Number.EPSILON)*100)/100;
 }
 function mediaDiariaComReferencia(ref,serie,limite){
  const base=ref&&ref.ate<=limite&&Number(ref.dias)>0&&Number.isFinite(Number(ref.media))?Number(ref.dias):0;
@@ -6231,7 +6236,7 @@ async function carregarLeiloes(){
   if(origens.includes(old))el.value=old;
   if(!$('lei_data').value)$('lei_data').value=trHojeISO();
   if(!$('lei_fim_data').value)$('lei_fim_data').value=trHojeISO();
-  listarCandidatosLeilao();listarAtivosLeilao();await carregarHistoricoLotes();
+  listarCandidatosLeilao();listarAtivosLeilao();await carregarHistoricoLotes();await leiAtualizarDiariaOrigem();
  }catch(e){toast('ERRO AO CARREGAR LEILÕES: '+(e.message||e))}
 }
 
@@ -6283,18 +6288,31 @@ async function leiMovimentarUm(a,origem,destino,data,diaria,acao,valorVenda=null
  if(u.error||!u.data?.length){await supa.from('movimentacoes_animais').delete().eq('id',ins.data.id);throw Error(u.error?.message||'REGISTRO ALTERADO POR OUTRO USUÁRIO. RECARREGUE.');}
  if(acao==='VENDA CONFIRMADA'){const ap=await supa.from('leilao_apartes').update({status:'VENDIDO'}).eq('animal_id',a.id).eq('status','APARTADO').select('animal_id');if(ap.error)throw Error('VENDA GRAVADA, MAS APARTE NÃO ATUALIZADO: '+ap.error.message);}
 }
+let leiDiariaConsultaVersao=0;
+async function leiAtualizarDiariaOrigem(){
+ const token=++leiDiariaConsultaVersao,loc=$('lei_origem').value,data=$('lei_data').value,el=$('lei_diaria');
+ el.value='';if(!loc||!data)return;
+ el.value='CONSULTANDO...';
+ try{const d=await diariaMediaPeriodoUnificada(loc,data);if(token===leiDiariaConsultaVersao)el.value=Number.isFinite(d)&&d>0?money(d):'DIÁRIA PENDENTE';}
+ catch(e){if(token===leiDiariaConsultaVersao)el.value='DIÁRIA INDISPONÍVEL';console.error(e);}
+}
 async function enviarLeilao(){
- const ids=[...document.querySelectorAll('.lei_chk:checked')].map(x=>x.value),loc=$('lei_origem').value,data=$('lei_data').value,nome=$('lei_nome').value.trim().toUpperCase(),v=$('lei_diaria').value.trim(),diaria=v===''?null:Number(v);
+ const ids=[...document.querySelectorAll('.lei_chk:checked')].map(x=>x.value),loc=$('lei_origem').value,data=$('lei_data').value,nome=$('lei_nome').value.trim().toUpperCase();
  if(!loc||!nome||!data||!ids.length){toast('INFORME ORIGEM, NOME, DATA E SELECIONE OS ANIMAIS.');return}
- if(diaria!==null&&(!Number.isFinite(diaria)||diaria<0)){toast('DIÁRIA INVÁLIDA.');return}
  const rows=leiCandidatos.filter(x=>ids.includes(x.id)&&x.localizacao===loc);
  if(rows.length!==ids.length){toast('RECARREGUE A LISTA E TENTE NOVAMENTE.');return}
- if(diaria!==null&&rows.some(x=>leiDias(x.data_entrada,data)===null)){toast('HÁ ANIMAIS SEM DATA DE ENTRADA VÁLIDA.');return}
- if(!confirm(`ENVIAR ${rows.length} ANIMAIS DE ${loc} PARA LEILÃO?\nLOTE: ${nome}\nDIÁRIA: ${diaria===null?'PENDENTE':'R$ '+diaria.toFixed(2)}`))return;
- const btn=$('lei_enviar');btn.disabled=true;let feitos=0;
- try{for(const a of rows){await leiMovimentarUm(a,loc,'LEILÃO',data,diaria,'LOTE '+nome+' — ENVIADO AO LEILÃO');feitos++}toast(feitos+' ANIMAIS ENVIADOS AO LEILÃO.');await carregarSupabase();await carregarLeiloes()}
- catch(e){toast('PROCESSADOS '+feitos+'/'+rows.length+'. ERRO: '+(e.message||e));await carregarLeiloes()}
- finally{btn.disabled=false}
+ if(rows.some(x=>leiDias(x.data_entrada,data)===null)){toast('HÁ ANIMAIS SEM DATA DE ENTRADA VÁLIDA.');return}
+ const btn=$('lei_enviar');if(btn.disabled)return;btn.disabled=true;let feitos=0;
+ try{
+  const diaria=await diariaMediaPeriodoUnificada(loc,data);
+  if(!Number.isFinite(diaria)||diaria<=0)throw Error('DIÁRIA ATUAL OFICIAL PENDENTE. ENVIO BLOQUEADO PARA CONFERÊNCIA.');
+  if($('lei_origem').value!==loc||$('lei_data').value!==data)throw Error('ORIGEM OU DATA ALTERADA DURANTE CONSULTA. CONFIRA E TENTE NOVAMENTE.');
+  $('lei_diaria').value=money(diaria);
+  if(!confirm(`ENVIAR ${rows.length} ANIMAIS DE ${loc} PARA LEILÃO?\nLOTE: ${nome}\nDIÁRIA ATUAL OFICIAL: ${money(diaria)}`))return;
+  for(const a of rows){await leiMovimentarUm(a,loc,'LEILÃO',data,diaria,'LOTE '+nome+' — ENVIADO AO LEILÃO');feitos++;}
+  toast(feitos+' ANIMAIS ENVIADOS AO LEILÃO.');await carregarSupabase();await carregarLeiloes();
+ }catch(e){toast('PROCESSADOS '+feitos+'/'+rows.length+'. ERRO: '+(e.message||e));await carregarLeiloes();}
+ finally{btn.disabled=false;}
 }
 async function finalizarLeilao(acao){
  const ids=[...document.querySelectorAll('.lei_fim_chk:checked')].map(x=>x.value),data=$('lei_fim_data').value,destino=acao==='RETORNO'?$('lei_retorno').value.trim().toUpperCase():'LEILÃO',v=$('lei_fim_diaria').value.trim(),diaria=v===''?null:Number(v);
@@ -8903,9 +8921,9 @@ function dieselRender(){
  dieselRenderFaturamentos();
  const r=dieselRelatorioDados(),saldo=Number(dieselEstoque.saldo_atual_l);
  dieselEl('diesel_kpis').innerHTML='<div class="kpi"><small>ESTOQUE INTERNO</small><strong>'+dieselN(saldo)+' L</strong></div><div class="kpi"><small>ENTRADAS NO MÊS</small><strong>'+dieselN(r.entradas)+' L</strong></div><div class="kpi"><small>SAÍDAS INTERNAS NO MÊS</small><strong>'+dieselN(r.saidas)+' L</strong></div><div class="kpi"><small>CONTADOR BASE IMPORTADO</small><strong>'+dieselN(dieselEstoque.contador_base)+'</strong></div>';
- const corpo=r.por.map(x=>'<tr><td>'+dieselEsc(x.nome)+'</td><td>'+(x.horas===null?'<span title="'+dieselEsc(x.alerta)+'">'+(x.alerta.startsWith('LEITURAS')?'REVISAR':'—')+'</span>':dieselN(x.horas)+(x.veiculo?' km':' h'))+'</td><td>'+dieselN(x.interno)+'</td><td>'+dieselN(x.externo)+'</td><td>'+(x.horas>0&&x.litros>0?dieselN(x.veiculo?x.horas/x.litros:x.litros/x.horas)+(x.veiculo?' km/L':' L/h'):'—')+'</td><td>'+(x.horas>0?dieselR(x.custo/x.horas)+(x.veiculo?'/km':'/h'):'—')+'</td><td>'+(x.base==null?'—':dieselN(x.base)+(x.veiculo?' km/L':' L/h'))+'</td><td>'+dieselR(x.custo)+'</td><td>'+dieselR(x.manut)+'</td><td>'+dieselR(x.custo+x.manut)+'</td><td>'+(x.faturamento===null?'—':dieselR(x.faturamento))+'</td><td>'+(x.faturamento===null?'—':dieselR(x.faturamento-x.custo-x.manut))+'</td></tr>').join('');
+ const corpo=r.por.map(x=>'<tr><td>'+dieselEsc(x.nome)+'</td><td>'+(x.horas===null?'<span title="'+dieselEsc(x.alerta)+'">'+(x.alerta.startsWith('LEITURAS')?'REVISAR':'—')+'</span>':dieselN(x.horas)+(x.veiculo?' km':' h'))+'</td><td>'+dieselN(x.interno)+'</td><td>'+dieselN(x.externo)+'</td><td>'+(x.horas>0&&x.litros>0?dieselN(x.veiculo?x.horas/x.litros:x.litros/x.horas)+(x.veiculo?' km/L':' L/h'):'—')+'</td><td>'+(x.horas>0?dieselR(x.custo/x.horas)+(x.veiculo?'/km':'/h'):'—')+'</td><td>'+(x.base==null?'—':dieselN(x.base)+(x.veiculo?' km/L':' L/h'))+'</td><td>'+dieselR(x.custo)+'</td><td>'+dieselR(x.manut)+'</td><td>'+dieselR(x.custo+x.manut)+'</td><td>'+(x.faturamento===null?'—':dieselR(x.faturamento))+'</td><td style="color:'+(x.faturamento===null?'inherit':x.faturamento-x.custo-x.manut>0?'#15803d':x.faturamento-x.custo-x.manut<0?'#b91c1c':'inherit')+'">'+(x.faturamento===null?'—':dieselR(x.faturamento-x.custo-x.manut))+'</td></tr>').join('');
  const t=r.por.reduce((a,x)=>({interno:a.interno+x.interno,externo:a.externo+x.externo,custo:a.custo+x.custo,manut:a.manut+x.manut,fat:a.fat+(x.faturamento??0),resultado:a.resultado+(x.faturamento===null?0:x.faturamento-x.custo-x.manut)}),{interno:0,externo:0,custo:0,manut:0,fat:0,resultado:0});
- const rodape='<tfoot><tr style="font-weight:800;background:#eaf0ec"><td>TOTAL</td><td>—</td><td>'+dieselN(t.interno)+'</td><td>'+dieselN(t.externo)+'</td><td>—</td><td>—</td><td>—</td><td>'+dieselR(t.custo)+'</td><td>'+dieselR(t.manut)+'</td><td>'+dieselR(t.custo+t.manut)+'</td><td>'+dieselR(t.fat)+'</td><td>'+dieselR(t.resultado)+'</td></tr></tfoot>';
+ const rodape='<tfoot><tr style="font-weight:800;background:#eaf0ec"><td>TOTAL</td><td>—</td><td>'+dieselN(t.interno)+'</td><td>'+dieselN(t.externo)+'</td><td>—</td><td>—</td><td>—</td><td>'+dieselR(t.custo)+'</td><td>'+dieselR(t.manut)+'</td><td>'+dieselR(t.custo+t.manut)+'</td><td>'+dieselR(t.fat)+'</td><td style="color:'+(t.resultado>0?'#15803d':t.resultado<0?'#b91c1c':'inherit')+'">'+dieselR(t.resultado)+'</td></tr></tfoot>';
  dieselEl('diesel_relatorio').innerHTML='<div style="overflow-x:auto"><table><thead><tr><th>MÁQUINA</th><th>HORAS/KM*</th><th>DIESEL INTERNO (L)</th><th>DIESEL EXTERNO (L)</th><th>CONSUMO*</th><th>CUSTO UNIT.*</th><th>BASE</th><th>CUSTO DIESEL</th><th>MANUTENÇÕES</th><th>GASTO MÁQUINA</th><th>FATURADO (R$)</th><th>RESULTADO (R$)</th></tr></thead><tbody>'+corpo+'</tbody>'+rodape+'</table></div><p class="notice">* Horas/km acumulados entre leituras válidas, incluindo a primeira leitura do mês e sua leitura anterior quando disponível. Sem leitura anterior, usa somente intervalos comprovados dentro do mês. Consumo estimado: L/h para tratores e km/L para veículos. REVISAR indica leitura incompatível; — indica dados insuficientes. Resultado total soma apenas máquinas com faturamento informado.</p>';
  dieselEl('diesel_historico').innerHTML='<div style="overflow-x:auto"><table><thead><tr><th>DATA</th><th>TIPO</th><th>MÁQUINA</th><th>LITROS</th><th>PREÇO/L</th><th>HORÍMETRO/KM</th><th>OBSERVAÇÃO</th></tr></thead><tbody>'+[...dieselMovimentos,...DIESEL_HISTORICO_PLANILHA.movimentos].sort((a,b)=>String(b.data_movimento).localeCompare(String(a.data_movimento))).slice(0,200).map(x=>'<tr><td>'+dieselData(x.data_movimento)+'</td><td>'+dieselEsc(x.tipo.replaceAll('_',' '))+'</td><td>'+dieselEsc(x.maquina||dieselNome(x.maquina_id))+'</td><td>'+dieselN(x.litros)+'</td><td>'+(x.preco_litro==null?'—':dieselR(x.preco_litro))+'</td><td>'+(x.horimetro_km==null?'—':dieselN(x.horimetro_km))+'</td><td>'+dieselEsc(x.observacao)+'</td></tr>').join('')+'</tbody></table></div>';
 }
@@ -9540,56 +9558,62 @@ async function relLeilaoConsultarAparte(data,nomeLote){
   if(mv.error)throw mv.error;
   const movimentosPorAnimal=new Map();
   for(const m of mv.data||[]){const k=String(m.animal_id);if(!movimentosPorAnimal.has(k))movimentosPorAnimal.set(k,[]);movimentosPorAnimal.get(k).push(m);}
-  const dc=await supa.from('nutri_custos_diarios').select('data_trato,localizacao,custo_diaria_cabeca,fechado').eq('fechado',true).gte('data_trato','2026-10-19').lt('data_trato',data).range(0,9999);
-  if(dc.error)throw dc.error;
-  const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
-  const custosDia=new Map((dc.data||[]).filter(d=>d.custo_diaria_cabeca!==null).map(d=>[d.data_trato+'|'+norm(d.localizacao),Number(d.custo_diaria_cabeca)]));
-  // Custo atual: dias do ciclo atual x diária vigente da localidade de origem.
-  // Preserva o custo acumulado, sem tentar reconstruir ciclos já encerrados.
+  const fonteDiarias=await consultarFonteDiariasOficial();
+  const norm=v=>_normalizaDiaria(v);
   const diariaAtualPorLocal=new Map();
-  for(const d of dc.data||[]){
-    if(d.custo_diaria_cabeca===null)continue;
-    const chave=norm(d.localizacao),anterior=diariaAtualPorLocal.get(chave);
-    if(!anterior||d.data_trato>anterior.data)diariaAtualPorLocal.set(chave,{data:d.data_trato,valor:Number(d.custo_diaria_cabeca)});
-  }
-  const adicionarDias=(a,id)=>{
+  const diariaDaOrigem=local=>{
+    if(!local||norm(local)==='LEILAO'||norm(local)==='REPOSITORIO')return null;
+    const k=norm(local);
+    if(!diariaAtualPorLocal.has(k))diariaAtualPorLocal.set(k,diariaMediaOficialDosDados(local,data,fonteDiarias));
+    return diariaAtualPorLocal.get(k);
+  };
+  const adicionarDias=(a,id,aparte)=>{
     const ms=movimentosPorAnimal.get(String(id))||[];
-    const saida=ms.filter(m=>norm(m.destino)==='LEILAO').slice(-1)[0];
-    const anteriores=ms.filter(m=>m.data_movimentacao<data&&norm(m.destino)!=='REPOSITORIO');
-    const ultimo=anteriores.slice(-1)[0];
-    const candidatos=[a.localizacao_cadastro,saida?.origem,ultimo?.destino,ms[0]?.origem,(a.localizacao&&norm(a.localizacao)!=='LEILAO')?a.localizacao:null].filter(Boolean);
-    // Prioriza a localidade registrada no aparte; usa histórico apenas quando há diária válida.
-    const local=candidatos.find(c=>diariaAtualPorLocal.has(norm(c)))||candidatos[0]||null;
-    const dias=a.qtd_dias!=null?Number(a.qtd_dias):a.data_entrada?Math.max(0,Math.round((Date.parse(data+'T12:00:00Z')-Date.parse(a.data_entrada+'T12:00:00Z'))/86400000)):null;
-    const diariaBanco=num(a.valor_diaria);
-    const diariaReferencia=local?diariaAtualPorLocal.get(norm(local))?.valor:null;
-    const diaria=diariaBanco!==null&&diariaBanco>0?diariaBanco:(diariaReferencia??null);
-    return {valor:num(a.custo_atual)??(dias!==null&&diaria!==null?dias*diaria:null),dias,diaria,local};
+    const saida=ms.filter(m=>norm(m.destino)==='LEILAO'&&norm(m.origem)!=='LEILAO').slice(-1)[0];
+    const candidatos=[aparte.localizacao_cadastro,saida?.origem,(a.localizacao&&norm(a.localizacao)!=='LEILAO')?a.localizacao:null].filter(Boolean);
+    // A localidade do aparte é a origem oficial. Não substituir por outra só porque ela tem diária.
+    const local=candidatos[0]||null;
+    const dias=a.data_entrada?leiDias(a.data_entrada,data):null;
+    const vendida=aparte.status==='VENDIDO'&&a.status==='VENDA'&&num(a.valor_venda)>0;
+    const diariaBanco=num(a.valor_diaria),custoBanco=num(a.custo_atual);
+    const diariaOficial=diariaDaOrigem(local);
+    // Uma venda já encerrada é histórico: preservar custos registrados, inclusive quando transferidos ao acumulado.
+    if(vendida&&custoBanco!==null&&custoBanco>=0){
+      return {valor:custoBanco,dias:num(a.qtd_dias)??dias,diaria:diariaBanco,local,fonte:'CUSTO HISTÓRICO GRAVADO'};
+    }
+    // Alguns lotes foram transferidos ao LEILÃO com o ciclo da origem já incorporado ao acumulado.
+    // Nessas situações, a data de entrada no cadastro foi reiniciada no dia da transferência.
+    // Não duplicar o ciclo já fechado nem confundir esse zero legítimo com custo ausente.
+    const transferido=saida&&saida.data_movimentacao===data&&a.data_entrada===data&&num(saida.custo_ciclo)>0&&num(saida.acumulado_apos_ciclo)!==null&&num(a.custo_acumulado)>=num(saida.acumulado_apos_ciclo);
+    if(transferido)return {valor:0,dias:0,diaria:diariaOficial,local,fonte:'CICLO DA ORIGEM JÁ INCORPORADO AO ACUMULADO'};
+    // APARTADO: sempre calcular pela DIÁRIA ATUAL oficial na data do aparte, não pela última diária
+    // isolada nem pelo valor anteriormente gravado no cadastro (inclusive se for R$ 0,00).
+    return {valor:custoAtualCicloLeilao(dias,diariaOficial),dias,diaria:diariaOficial,local,fonte:'DIÁRIA ATUAL OFICIAL NA DATA DO APARTE'};
   };
   let qtdPeso=0,nSemCompra=0,nCustoPendente=0,totalPeso=0,somaGmd=0,qtdGmd=0,totalVenda=0,qtdVenda=0,totalLucro=0,qtdLucro=0,totalCustoValido=0,qtdCustoValido=0;
   const linhas=lote.map((x,i)=>{
    const a=map.get(x.animal_id)||{},peso=num(x.peso_kg)||0;if(peso>0){totalPeso+=peso;qtdPeso++;}
-   const dias=a.qtd_dias!=null?Number(a.qtd_dias):a.data_entrada?Math.max(0,Math.round((Date.parse(data+'T12:00:00Z')-Date.parse(a.data_entrada+'T12:00:00Z'))/86400000)):null;
+   const calculado=adicionarDias(a,x.animal_id,x);
+   const dias=calculado.dias;
    const gmd=peso>0&&dias>0&&num(a.peso_entrada)>0?(peso-Number(a.peso_entrada))/dias:null;
    if(gmd!==null){somaGmd+=gmd;qtdGmd++;}
    const compraValida=num(a.preco_compra)>0;if(!compraValida)nSemCompra++;
-   const calculado=adicionarDias({...a,localizacao_cadastro:x.localizacao_cadastro},x.animal_id);
    const custoAtualValido=calculado.valor!==null;
-   if(compraValida&&!custoAtualValido)nCustoPendente++;
+   if(!custoAtualValido)nCustoPendente++;
    const custo=compraValida&&custoAtualValido?Number(a.preco_compra)+Number(a.custo_acumulado||0)+calculado.valor+Number(a.frete||0)+Number(a.comissao||0):null;
    if(custo!==null){totalCustoValido+=custo;qtdCustoValido++;}
    const venda=x.status==='VENDIDO'&&a.status==='VENDA'?num(a.valor_venda):null;if(venda!==null){totalVenda+=venda;qtdVenda++;}
    const lucro=venda!==null&&custo!==null?venda-custo:null;
    if(lucro!==null){totalLucro+=lucro;qtdLucro++;}
-   return '<tr>'+[(i+1),'<b>'+esc(x.brinco)+'</b>',esc(x.localizacao_cadastro||calculado.local||a.localizacao||'—'),esc(a.origem_compra||'—'),esc(a.status||'—'),br(a.data_entrada),fmt(a.peso_entrada,0),'<b>'+(peso>0?fmt(peso,0):'—')+'</b>',dias===null?'—':dias,fmt(gmd,3),money(compraValida?a.preco_compra:null),money(a.custo_acumulado),money(calculado.valor)+(calculado.valor!==null?'':(' <b style="color:#a13a16">'+(calculado.dias===null?'SEM DATA DE ENTRADA':'SEM DIÁRIA')+'</b>')),money(custo),money(venda),money(lucro)].map(v=>'<td>'+v+'</td>').join('')+'</tr>';
+   return '<tr>'+[(i+1),'<b>'+esc(x.brinco)+'</b>',esc(x.localizacao_cadastro||calculado.local||a.localizacao||'—'),esc(a.origem_compra||'—'),esc(a.status||'—'),br(a.data_entrada),fmt(a.peso_entrada,0),'<b>'+(peso>0?fmt(peso,0):'—')+'</b>',dias===null?'—':dias,fmt(gmd,3),money(compraValida?a.preco_compra:null),money(a.custo_acumulado),(calculado.valor!==null?'<span title="'+esc(calculado.fonte+' · DIÁRIA: '+money(calculado.diaria))+'">'+money(calculado.valor)+'</span>':'<b style="color:#a13a16">'+(calculado.dias===null?'SEM DATA DE ENTRADA':'SEM DIÁRIA')+'</b>'),money(custo),money(venda),money(lucro)].map(v=>'<td>'+v+'</td>').join('')+'</tr>';
   }).join('');
   const vendido=qtdVenda===lote.length&&lote.every(x=>x.status==='VENDIDO');
-  const cards=[['ANIMAIS NO LOTE',String(lote.length)],['VALOR TOTAL DE VENDA',qtdVenda?money(totalVenda):'—'],['LUCRO APURADO*',qtdLucro?money(totalLucro):'—'],['ANIMAIS COM LUCRO',qtdLucro+' / '+lote.length],['COM COMPRA E CUSTO ATUAL PENDENTE',String(nCustoPendente)],['GMD MÉDIO (KG/DIA)',qtdGmd?fmt(somaGmd/qtdGmd,3):'—'],['ANIMAIS COM GMD VÁLIDO',qtdGmd+' / '+lote.length],['PESO TOTAL DO APARTE',qtdPeso?fmt(totalPeso,0)+' KG':'—'],['PESO MÉDIO DO APARTE',qtdPeso?fmt(totalPeso/qtdPeso,2)+' KG':'—'],['SEM PREÇO DE COMPRA — FORA DO LUCRO',String(nSemCompra)],['CUSTO MÉDIO COMPLETO*',qtdCustoValido?money(totalCustoValido/qtdCustoValido):'—']];
+  const cards=[['ANIMAIS NO LOTE',String(lote.length)],['VALOR TOTAL DE VENDA',qtdVenda?money(totalVenda):'—'],['LUCRO APURADO*',qtdLucro?money(totalLucro):'—'],['ANIMAIS COM LUCRO',qtdLucro+' / '+lote.length],['CUSTO ATUAL PENDENTE',String(nCustoPendente)],['GMD MÉDIO (KG/DIA)',qtdGmd?fmt(somaGmd/qtdGmd,3):'—'],['ANIMAIS COM GMD VÁLIDO',qtdGmd+' / '+lote.length],['PESO TOTAL DO APARTE',qtdPeso?fmt(totalPeso,0)+' KG':'—'],['PESO MÉDIO DO APARTE',qtdPeso?fmt(totalPeso/qtdPeso,2)+' KG':'—'],['SEM PREÇO DE COMPRA — FORA DO LUCRO',String(nSemCompra)],['CUSTO MÉDIO COMPLETO*',qtdCustoValido?money(totalCustoValido/qtdCustoValido):'—']];
   const painel='<div class="notice"><b>FAZENDA NOVA ESPERANÇA — '+esc(nomeLote)+' — '+br(data)+' · '+lote.length+' ANIMAIS · '+(vendido?'VENDIDO':'APARTADO')+'</b></div>'+
    '<div class="kpis" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0">'+cards.map(c=>'<div class="kpi" style="min-width:0"><span>'+c[0]+'</span><strong>'+c[1]+'</strong></div>').join('')+'</div>'+
-   '<div class="notice">'+(vendido?'VENDA REGISTRADA NO SUPABASE.':'LOTE COM VENDA AINDA NÃO COMPLETA.')+' VALOR DE VENDA INFORMADO PARA '+qtdVenda+' / '+lote.length+' ANIMAIS. '+nSemCompra+' SEM PREÇO DE COMPRA VÁLIDO NÃO PARTICIPAM DO LUCRO. ATENÇÃO: '+nCustoPendente+' ANIMAIS COM COMPRA VÁLIDA ESTÃO SEM CUSTO ATUAL CALCULÁVEL (VERIFICAR DATA DE ENTRADA OU DIÁRIA). CUSTO ATUAL = DIAS DO CICLO × DIÁRIA VIGENTE. CONFIRA ANTES DE USAR COMO RESULTADO DEFINITIVO.</div>';
+   '<div class="notice">'+(vendido?'VENDA REGISTRADA NO SUPABASE.':'LOTE COM VENDA AINDA NÃO COMPLETA.')+' VALOR DE VENDA INFORMADO PARA '+qtdVenda+' / '+lote.length+' ANIMAIS. '+nSemCompra+' SEM PREÇO DE COMPRA VÁLIDO NÃO PARTICIPAM DO LUCRO. ATENÇÃO: '+nCustoPendente+' ANIMAIS ESTÃO SEM CUSTO ATUAL CALCULÁVEL (VERIFICAR DATA DE ENTRADA OU DIÁRIA). CUSTO ATUAL = DIAS DO CICLO × DIÁRIA VIGENTE. CONFIRA ANTES DE USAR COMO RESULTADO DEFINITIVO.</div>';
   // Grade compacta: mantém as 15 colunas visíveis, sem barra de rolagem horizontal.
-  el.innerHTML='<style>#rel_leilao_atual_resultado .aparte-sem-scroll{width:100%;max-width:100%;overflow-x:hidden!important;overflow-y:visible!important}#rel_leilao_atual_resultado .aparte-tabela{display:table!important;width:100%!important;min-width:0!important;max-width:100%!important;table-layout:fixed!important;border-collapse:collapse!important;font-size:clamp(7px,.62vw,9px)!important}#rel_leilao_atual_resultado .aparte-tabela thead{display:table-header-group!important}#rel_leilao_atual_resultado .aparte-tabela tbody{display:table-row-group!important}#rel_leilao_atual_resultado .aparte-tabela tr{display:table-row!important}#rel_leilao_atual_resultado .aparte-tabela td,#rel_leilao_atual_resultado .aparte-tabela th{display:table-cell!important;position:static!important;min-width:0!important;width:auto!important;white-space:normal!important;overflow-wrap:anywhere!important;padding:4px 1px!important;text-align:center!important;font-size:inherit!important;letter-spacing:-.12px!important;line-height:1.2!important;border-bottom:1px solid #e3e7e9}#rel_leilao_atual_resultado .aparte-tabela th{font-size:7px!important;background:#edf1f3!important}#rel_leilao_atual_resultado .aparte-tabela th:nth-child(3),#rel_leilao_atual_resultado .aparte-tabela td:nth-child(3){width:9%}#rel_leilao_atual_resultado .aparte-tabela th:nth-child(1),#rel_leilao_atual_resultado .aparte-tabela td:nth-child(1){width:2.5%}</style>'+painel+'<div class="aparte-sem-scroll"><table class="aparte-tabela"><thead><tr>'+['Nº','BRINCO','LOCALIDADE','ORIGEM','STATUS','ENTRADA','PESO ENTRADA','PESO APARTE','DIAS','GMD','COMPRA','CUSTO ACUM.','CUSTO ATUAL','CUSTO TOTAL*','VENDA','LUCRO*'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+linhas+'</tbody></table></div><p style="font-size:11px">* LUCRO = VENDA − (COMPRA + CUSTO ACUMULADO + CUSTO ATUAL + FRETE + COMISSÃO). Sem preço de compra válido, o lucro fica em branco. O custo atual e os dias do ciclo priorizam os valores gravados no banco. Venda e lucro somente após confirmação. Não substituir períodos sem dados por zero. Valores não são gravados no banco. Não altera os dados do banco. GMD calculado com peso do aparte quando houver peso de entrada.</p>';
+  el.innerHTML='<style>#rel_leilao_atual_resultado .aparte-sem-scroll{width:100%;max-width:100%;overflow-x:hidden!important;overflow-y:visible!important}#rel_leilao_atual_resultado .aparte-tabela{display:table!important;width:100%!important;min-width:0!important;max-width:100%!important;table-layout:fixed!important;border-collapse:collapse!important;font-size:clamp(7px,.62vw,9px)!important}#rel_leilao_atual_resultado .aparte-tabela thead{display:table-header-group!important}#rel_leilao_atual_resultado .aparte-tabela tbody{display:table-row-group!important}#rel_leilao_atual_resultado .aparte-tabela tr{display:table-row!important}#rel_leilao_atual_resultado .aparte-tabela td,#rel_leilao_atual_resultado .aparte-tabela th{display:table-cell!important;position:static!important;min-width:0!important;width:auto!important;white-space:normal!important;overflow-wrap:anywhere!important;padding:4px 1px!important;text-align:center!important;font-size:inherit!important;letter-spacing:-.12px!important;line-height:1.2!important;border-bottom:1px solid #e3e7e9}#rel_leilao_atual_resultado .aparte-tabela th{font-size:7px!important;background:#edf1f3!important}#rel_leilao_atual_resultado .aparte-tabela th:nth-child(3),#rel_leilao_atual_resultado .aparte-tabela td:nth-child(3){width:9%}#rel_leilao_atual_resultado .aparte-tabela th:nth-child(1),#rel_leilao_atual_resultado .aparte-tabela td:nth-child(1){width:2.5%}</style>'+painel+'<div class="aparte-sem-scroll"><table class="aparte-tabela"><thead><tr>'+['Nº','BRINCO','LOCALIDADE','ORIGEM','STATUS','ENTRADA','PESO ENTRADA','PESO APARTE','DIAS','GMD','COMPRA','CUSTO ACUM.','CUSTO ATUAL','CUSTO TOTAL*','VENDA','LUCRO*'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+linhas+'</tbody></table></div><p style="font-size:11px">* LUCRO = VENDA − (COMPRA + CUSTO ACUMULADO + CUSTO ATUAL + FRETE + COMISSÃO). Sem preço de compra válido, o lucro fica em branco. Para lotes apartados, custo atual = dias do ciclo × DIÁRIA ATUAL oficial da origem na data do aparte (média histórica + fechamentos). Para vendas encerradas, os custos históricos são preservados. Venda e lucro somente após confirmação. Não substituir períodos sem dados por zero. Valores não são gravados no banco. Não altera os dados do banco. GMD calculado com peso do aparte quando houver peso de entrada.</p>';
  }catch(e){el.textContent='ERRO AO CONSULTAR LOTE: '+String(e.message||e);}
 }
 async function relLeilaoAtualConsultar(){
@@ -9617,27 +9641,12 @@ async function relLeilaoAtualConsultar(){
   }
   const ultima=new Map();
   for(const m of movimentos){if(!ultima.has(String(m.animal_id))&&norm(m.destino)===norm(localSelecionado))ultima.set(String(m.animal_id),m);}
-  // MESMA FONTE DA TELA DIÁRIAS: referência histórica ponderada + fechamentos posteriores.
-  const diarios=[];
-  for(let i=0;i<10000;i+=1000){
-   const r=await supa.from('nutri_custos_diarios').select('localizacao,data_trato,custo_diaria_cabeca,quantidade_animais,fechado').eq('fechado',true).order('data_trato',{ascending:false}).range(i,i+999);
-   if(r.error)throw r.error;diarios.push(...(r.data||[]));if((r.data||[]).length<1000)break;
-  }
-  const diariasPorLocal=new Map();
-  for(const d of diarios){
-   const k=norm(d.localizacao);
-   if(!diariasPorLocal.has(k))diariasPorLocal.set(k,[]);
-   if(d.custo_diaria_cabeca!==null&&Number.isFinite(Number(d.custo_diaria_cabeca))&&Number(d.quantidade_animais)>0)diariasPorLocal.get(k).push(d);
-  }
+  // Mesma fonte oficial da tela DIÁRIAS, com limite na data do fechamento histórico.
+  const fonteDiarias=await consultarFonteDiariasOficial(),mediasOficiais=new Map();
   const mediaOficial=(local,limite)=>{
-   const chave=norm(local);
-   const sistema=(chave.startsWith('BAIA ')||chave==='VINHACA'||chave==='BARRACAO'||chave==='CASINHA CARLINHOS'||/^PASTO [AB][12]$/.test(chave)||chave==='SEDE PIQUETE'||chave.startsWith('PIQUETEAMENTO ')||chave==='MOMBACA')?'CONFINAMENTO':'SEMI';
-   const ref=window.__mediaHistoricaReferenciaFinanceiro[sistema+'|'+chave]||window.__mediaHistoricaReferenciaFinanceiro['SEMI|'+chave]||null;
-   const baseDias=ref&&ref.ate<limite?Number(ref.dias)||0:0;
-   const posteriores=(diariasPorLocal.get(chave)||[]).filter(d=>d.data_trato<limite&&(!ref||!baseDias||d.data_trato>ref.ate));
-   const soma=baseDias*Number(ref?.media||0)+posteriores.reduce((t,d)=>t+Number(d.custo_diaria_cabeca),0);
-   const n=baseDias+posteriores.length;
-   return n?{valor:soma/n,dias:n,base:baseDias}:null;
+   const chave=norm(local)+'|'+limite;
+   if(!mediasOficiais.has(chave))mediasOficiais.set(chave,diariaMediaOficialDosDados(local,limite,fonteDiarias));
+   return mediasOficiais.get(chave);
   };
   const linhas=ativos.map(a=>{
    const m=ultima.get(String(a.id));
@@ -9653,8 +9662,8 @@ async function relLeilaoAtualConsultar(){
    const media=saida?mediaOficial(localOrigem,saida):null;
    // Não usar apenas os fechamentos recentes: isso descartava a base anterior a 26/10.
    // Fonte única com a média ponderada oficial exibida em DIÁRIAS.
-   const diaria=media?media.valor:diariaBanco;
-   const diariaFonte=media?'MÉDIA OFICIAL ('+media.dias+' DIAS)':diariaBanco!==null?'CADASTRO':'SEM REGISTRO';
+   const diaria=media!==null?media:diariaBanco;
+   const diariaFonte=media!==null?'DIÁRIA ATUAL OFICIAL NA DATA DA SAÍDA':diariaBanco!==null?'HISTÓRICO GRAVADO':'SEM REGISTRO';
    // Fórmulas da planilha: N = I * M; O = SOMA(K:L,N). Não utilizar a coluna custo_atual do BD como parcela adicional.
    const atual=dias!==null&&dias>=0&&diaria!==null?dias*diaria:null;
    const custoCompleto=compra!==null&&compra>0&&atual!==null&&acumulado!==null;

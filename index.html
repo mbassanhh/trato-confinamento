@@ -2178,6 +2178,7 @@ body{background:#f4f8f7}
 
       <div class="dash-alertas-operacionais" aria-label="Avisos operacionais">
        <div class="dash-v15-card" style="border:1px solid #efc7a3;background:#fff9f3"><span>PRÓXIMOS REFORÇOS DE VACINAÇÃO</span><strong id="dashReforcosVisiveis" style="font-size:13px;line-height:1.5;color:#a53b20">CONSULTANDO...</strong></div>
+       <div class="dash-v15-card" style="border:1px solid #efc7a3;background:#fff9f3"><span>PROTOCOLO SANITÁRIO PENDENTE — PRAZO DE 7 DIAS</span><strong id="dashVacinaInicial" style="display:flex;flex-wrap:wrap;gap:5px 12px;font-size:11px;line-height:1.5;color:#a53b20">CONSULTANDO...</strong></div>
   <style id="abatesAvisoCompactoFinal">
 /* Aviso pequeno, com hierarquia idêntica à linha de reforços; não é um KPI. */
 #dashboard #dashAbatesPendentesCard{
@@ -3810,13 +3811,24 @@ document.addEventListener('DOMContentLoaded',()=>{setTimeout(()=>{if(typeof atua
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&(/dashboard|painel|início/i).test(b.textContent||'')){setTimeout(()=>atualizarPendenciasAbateDashboard(),450)}},true);
 function abrirPendenciasAbate(){const b=[...document.querySelectorAll('.nav button')].find(x=>x.textContent.trim()==='Abate / Resultados');if(b)showPage('abate',b);else{document.querySelectorAll('.page').forEach(x=>x.classList.remove('active'));$('abate')?.classList.add('active')}preencherGruposAbate();}
 
+function protocoloInicialVencido(a,lote,hoje){
+ // Apenas entrada de compra comprovadamente recebida e com processamento previsto.
+ if(!lote||!['NAO_PROCESSADO','PROCESSADO_PARCIAL','PARCIALMENTE_PROCESSADO','PROCESSADO_PARCIALMENTE'].includes(String(lote.status_processamento||'').trim().toUpperCase()))return false;
+ const chegada=String(lote.data_chegada||'').slice(0,10);
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(chegada)||!/^\d{4}-\d{2}-\d{2}$/.test(hoje))return false;
+ const dias=(Date.parse(hoje+'T00:00:00Z')-Date.parse(chegada+'T00:00:00Z'))/86400000;
+ const brinco=String(a.brinco||'').trim().toUpperCase();
+ const processado=!!brinco&&!/^SB/i.test(brinco);
+ return dias>=7&&!processado;
+}
+
 async function renderDashboardEstoque(){
  const k=$('dashKpis'),g=$('dashGraficos'),st=$('dashStatusResumo'); if(!k||!g)return; atualizarPendenciasAbateDashboard();
 
  try{
   const ativosTodos=[];
   for(let ini=0;;ini+=1000){
-   const pg=await supa.from('animais').select('id,brinco,localizacao,gmd,data_entrada,peso_entrada,sexo,categoria_animal,dias_acumulados_confinamento,origem_compra,data_compra,marca').eq('status','ATIVO').range(ini,ini+999);
+   const pg=await supa.from('animais').select('id,brinco,localizacao,gmd,data_entrada,peso_entrada,sexo,categoria_animal,dias_acumulados_confinamento,origem_compra,data_compra,marca,data_chegada,peso_chegada,entrada_lote_id,observacao').eq('status','ATIVO').order('id',{ascending:true}).range(ini,ini+999);
    if(pg.error)throw pg.error;
    ativosTodos.push(...(pg.data||[]));
    if((pg.data||[]).length<1000)break;
@@ -3831,7 +3843,7 @@ async function renderDashboardEstoque(){
   const [q,m,vac,curraisDb,trat,custosDash,zooDash]=await Promise.all([
    supa.from('vw_dashboard_estoque_atual').select('localizacao,quantidade'),
    supa.from('mortes').select('id',{count:'exact',head:true}).gte('data_morte',new Date(new Date().getFullYear(),new Date().getMonth(),1).toISOString().slice(0,10)).lt('data_morte',new Date(new Date().getFullYear(),new Date().getMonth()+1,1).toISOString().slice(0,10)),
-   supa.from('vw_avisos_reforco_vacinacao').select('animal_id,localizacao,data_vacinacao,data_prevista_reforco,situacao_reforco'),
+   (async()=>{const data=[];for(let ini=0;;ini+=1000){const pg=await supa.from('vw_avisos_reforco_vacinacao').select('animal_id,localizacao,data_vacinacao,data_prevista_reforco,situacao_reforco').order('animal_id',{ascending:true}).range(ini,ini+999);if(pg.error)return {data:null,error:pg.error};data.push(...(pg.data||[]));if((pg.data||[]).length<1000)return {data,error:null};}})(),
    supa.from('currais').select('codigo,dias,data_referencia_dias'),
    supa.from('tratamentos_animais').select('localizacao,data_aplicacao,medicamento'),
    consultarFonteDiariasOficial().then(({rows})=>({data:rows,error:null})),
@@ -3910,6 +3922,30 @@ async function renderDashboardEstoque(){
   (ativos.data||[]).forEach(x=>{const n=norm(x.localizacao),d=x.data_entrada;if(!entradasAtuais.has(n))entradasAtuais.set(n,[]);if(d)entradasAtuais.get(n).push(String(d));});
   // A view traz a última vacinação realizada por animal; a próxima aplicação
   // registrada substitui o aviso anterior. SEM_AVISO não deve entrar na lista.
+  const vacinaInicial=new Map();
+  let erroProtocolo=vac.error;
+  const lotesProtocolo=new Map();
+  if(!erroProtocolo){
+    const ids=[...new Set((ativos.data||[]).map(a=>a.entrada_lote_id).filter(Boolean))];
+    for(let i=0;i<ids.length;i+=100){
+      const r=await supa.from('entradas_lotes').select('id,data_chegada,status_processamento,origem_compra').in('id',ids.slice(i,i+100));
+      if(r.error){erroProtocolo=r.error;break;}
+      for(const l of r.data||[])lotesProtocolo.set(String(l.id),l);
+    }
+  }
+  if(!erroProtocolo){
+    const vacinados=new Set((vac.data||[]).filter(r=>r.data_vacinacao).map(r=>String(r.animal_id)));
+    const hoje=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    for(const a of (ativos.data||[])){
+      const local=norm(a.localizacao),lote=lotesProtocolo.get(String(a.entrada_lote_id||''));
+      if(!local||local==='REPOSITORIO'||vacinados.has(String(a.id))||!protocoloInicialVencido(a,lote,hoje))continue;
+      if(!vacinaInicial.has(local))vacinaInicial.set(local,new Map());
+      const origem=String(lote.origem_compra||a.origem_compra||'SEM ORIGEM INFORMADA').trim();
+      const grupos=vacinaInicial.get(local);
+      if(!grupos.has(origem))grupos.set(origem,new Set());
+      grupos.get(origem).add(String(a.id));
+    }
+  }
   const vacAtuais=(()=>{
     const ult=new Map(),ativosPorId=new Map((ativos.data||[]).map(a=>[String(a.id),a]));
     for(const r of (vac.data||[])){
@@ -3932,6 +3968,17 @@ async function renderDashboardEstoque(){
     if(!reforcos.has(n))reforcos.set(n,[]);
     reforcos.get(n).push(x);
   });
+  const inicialVis=$('dashVacinaInicial');
+  if(inicialVis){
+    const listaInicial=[...vacinaInicial].sort((a,b)=>a[0].localeCompare(b[0],'pt-BR'));
+    inicialVis.replaceChildren();
+    if(erroProtocolo)inicialVis.textContent='NÃO FOI POSSÍVEL CONSULTAR';
+    else if(!listaInicial.length)inicialVis.textContent='SEM PROTOCOLOS SANITÁRIOS PENDENTES';
+    else for(const [local,grupos] of listaInicial)for(const [origem,ids] of [...grupos].sort((a,b)=>a[0].localeCompare(b[0],'pt-BR'))){
+      const chip=document.createElement('span');chip.className='reforco-chip';chip.style.color='#b42318';
+      chip.textContent=local+' / '+ids.size+' ANIMAIS / '+origem;inicialVis.appendChild(chip);
+    }
+  }
   const refTop=$('v15Ref');
   if(refTop){
     const lotesMap=new Map();
@@ -4011,6 +4058,8 @@ ${gm!==null?`<div><span style="color:#315d4b;font-weight:800">GMD REAL DAS SAÍD
     const rs=reforcos.get(nome)||[];
     if(rs.length){const p=rs.slice().sort(compararReforcoVisual)[0];const alerta=String(p.situacao_reforco||'')!=='SEM_AVISO';extra+=`<div style="margin-top:7px;font-size:10px;color:#b42318;font-weight:900">REFORÇO: ${String(p.data_prevista_reforco||'').split('-').reverse().join('/')}${alerta?' • '+String(p.situacao_reforco||'').replaceAll('_',' '):''}</div>`}
    }
+   const pendInicial=[...(vacinaInicial.get(nome)?.values()||[])].reduce((n,ids)=>n+ids.size,0);
+   if(pendInicial)extra+=`<div style="margin-top:7px;font-size:10px;color:#b42318;font-weight:900">PROTOCOLO SANITÁRIO PENDENTE: ${pendInicial} ANIMAIS</div>`;
    const cm=categoriasPorLocal.get(nome)||new Map();
    const categoriasConhecidas=[...cm.values()].reduce((a,b)=>a+b,0);const semCategoria=Math.max(0,qtd-categoriasConhecidas);const cats=isConf?'':([ ...categoriasOrdem.filter(c=>(cm.get(c)||0)>0).map(c=>`<span style="white-space:nowrap"><b>${categoriasLabel[c]}:</b> ${cm.get(c)}</span>`), ...(semCategoria?[`<span style="white-space:nowrap;color:#a15b00"><b>SEM CATEGORIA:</b> ${semCategoria}</span>`]:[])].join('<span style="color:#a8b0ac"> • </span>'));
    const catHtml=cats?`<div style="margin-top:7px;padding-top:7px;border-top:1px solid #edf0ee;font-size:10px;line-height:1.6;color:#315d4b;font-weight:700">${cats}</div>`:'';

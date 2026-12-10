@@ -474,7 +474,17 @@ function nutriSistemasCompletosDaGrade(tratos,configuracoes,grade){
  const cfg=new Map(configuracoes.map(x=>[norm(x.localizacao),x.percentuais]));
  const sistemas=new Set(tratos.map(t=>norm(t.sistema)));
  const valido=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v));
- const completo=(t,ps)=>!!t&&Array.isArray(ps)&&ps.length===4&&ps.every((p,i)=>Number(p)<=0||valido(t['trato_'+(i+1)]));
+ const completo=(t,ps,meta)=>{
+  if(!t||!Array.isArray(ps)||ps.length!==4||!ps.every(valido))return false;
+  const alvo=Number(meta??0);
+  let realizado=0;
+  for(let i=0;i<4;i++){
+   const v=t['trato_'+(i+1)];
+   if(valido(v)){if(Number(v)<0)return false;realizado+=Number(v);continue;}
+   if(Number(ps[i])>0&&!(alvo>0&&realizado>=alvo))return false;
+  }
+  return true;
+ };
  const resultado=new Set();
  for(const si of sistemas){
   const rows=tratos.filter(t=>norm(t.sistema)===si);
@@ -484,7 +494,7 @@ function nutriSistemasCompletosDaGrade(tratos,configuracoes,grade){
    if(!esperados.length)continue;
    const ok=esperados.every(([k,x])=>{
     const ps=x.__previsao_exibida||x.__tratos_ajustados;
-    return Array.isArray(ps)&&ps.length===4&&ps.every(valido)&&ps.some(p=>Number(p)>0)&&completo(feitos.get(chave(si,x.__local||k)),ps);
+    return Array.isArray(ps)&&ps.length===4&&ps.every(valido)&&ps.some(p=>Number(p)>0)&&completo(feitos.get(chave(si,x.__local||k)),ps,Number(x.total));
    });
    if(ok&&rows.every(t=>{
     if(esperados.some(([k,x])=>norm(x.__local||k)===norm(t.localizacao)))return true;
@@ -508,26 +518,34 @@ async function nutriSistemasCompletos(dia,tratos,configuracoes){
  return nutriSistemasCompletosDaGrade(tratos,configuracoes,grade);
 }
 async function nutriGravarDiariasHistoricas(dia){
- const [tr,lc,sl,cur,h,ja,configTratos]=await Promise.all([
+ const [tr,lc,sl,cur,h,ja,configTratos,cargas,ingredientes]=await Promise.all([
   supa.from('tratos_realizados').select('localizacao,sistema,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia),
   supa.from('leituras_cocho').select('curral_id,quantidade_bois').eq('data_leitura',dia),
   supa.from('semi_leituras_cocho').select('localizacao,quantidade_bois').eq('data_leitura',dia),
   supa.from('currais').select('id,codigo'),
-  supa.from('nutri_custos_ingredientes_historico').select('sistema,custo_ingrediente,ms_kg,carregado_kg').eq('data_trato',dia),
+  supa.from('nutri_custos_ingredientes_historico').select('sistema,carregamento_ingrediente_id,custo_ingrediente,ms_kg,carregado_kg').eq('data_trato',dia),
   supa.from('nutri_custos_diarios').select('localizacao,sistema').eq('data_trato',dia),
-  supa.from('tratos_configuracao_currais').select('localizacao,percentuais')
+  supa.from('tratos_configuracao_currais').select('localizacao,percentuais'),
+  supa.from('tratos_carregamentos').select('id,sistema,carregado_kg').eq('data_trato',dia),
+  supa.from('tratos_carregamento_ingredientes').select('id,carregado_kg,tratos_carregamentos!inner(data_trato,sistema)').eq('tratos_carregamentos.data_trato',dia)
  ]);
- for(const r of [tr,lc,sl,cur,h,ja,configTratos])if(r.error)throw r.error;
+ for(const r of [tr,lc,sl,cur,h,ja,configTratos,cargas,ingredientes])if(r.error)throw r.error;
  if(!(tr.data||[]).length)return 0;
  const norm=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
  const codigo=new Map((cur.data||[]).map(x=>[String(x.id),x.codigo]));
  const animais=new Map();
- for(const x of lc.data||[]){const c=codigo.get(String(x.curral_id));if(!c)continue;animais.set(norm(/^[AB][1-5]$/.test(c)?'BAIA '+c:c),Number(x.quantidade_bois));}
- for(const x of sl.data||[])animais.set(norm(x.localizacao),Number(x.quantidade_bois));
+ for(const x of lc.data||[]){const c=codigo.get(String(x.curral_id));if(!c)continue;animais.set('CONFINAMENTO|'+consumoNorm(c),Number(x.quantidade_bois));}
+ for(const x of sl.data||[])animais.set('SEMI|'+consumoNorm(x.localizacao),Number(x.quantidade_bois));
  const custos={};for(const x of h.data||[]){const k=norm(x.sistema);const c=custos[k]??={custo:0,ms:0,kg:0};c.custo+=Number(x.custo_ingrediente)||0;c.ms+=Number(x.ms_kg)||0;c.kg+=Number(x.carregado_kg)||0;}
  const sistemas=await nutriSistemasCompletos(dia,tr.data||[],configTratos.data||[]);
  const faltam=(tr.data||[]).filter(x=>sistemas.has(norm(x.sistema))&&!(ja.data||[]).some(y=>consumoNorm(y.localizacao)===consumoNorm(x.localizacao)&&norm(y.sistema)===norm(x.sistema)));
  if(!faltam.length)return 0;
+ const snapshots=new Map((h.data||[]).map(x=>[String(x.carregamento_ingrediente_id),x]));
+ for(const i of ingredientes.data||[]){
+  if(!sistemas.has(norm(i.tratos_carregamentos?.sistema))||Number(i.carregado_kg)<=0)continue;
+  const x=snapshots.get(String(i.id));
+  if(!x||x.custo_ingrediente==null||x.ms_kg==null||Math.abs(Number(x.carregado_kg)-Number(i.carregado_kg))>.001)throw Error('CUSTO/MS HISTÓRICO INCOMPLETO EM '+dia);
+ }
  // Não inventar preços: para sobra usar última média histórica disponível antes da data.
  const precisaMedia=faltam.some(x=>{const c=custos[norm(x.sistema)];return !c||c.kg<=0;});
  let medias={};
@@ -542,7 +560,7 @@ async function nutriGravarDiariasHistoricas(dia){
   const si=norm(x.sistema),local=consumoNorm(x.localizacao),kg=[1,2,3,4].reduce((v,i)=>v+(Number(x['trato_'+i])||0),0);
   // Movimentação 27/10: A1 recebeu 64 animais de B3; A5 recebeu 16 de A1.
   // A leitura anterior à transferência não pode ser o divisor da diária.
-  const n=dia==='2026-10-27'&&si==='CONFINAMENTO'&&local==='BAIA A1'?64:dia==='2026-10-27'&&si==='CONFINAMENTO'&&local==='BAIA A5'?16:animais.get(local);
+  const n=dia==='2026-10-27'&&si==='CONFINAMENTO'&&local==='BAIA A1'?64:dia==='2026-10-27'&&si==='CONFINAMENTO'&&local==='BAIA A5'?16:animais.get(si+'|'+local);
   if(n===undefined||n<=0){console.warn('DIÁRIA PENDENTE POR FALTA DE LOTAÇÃO:',x.localizacao,dia);continue;}
   const c=custos[/^PASTO [AB][1-5]$/.test(local)?'CONFINAMENTO':si],m=c;
   if(kg===0){linhas.push({data_trato:dia,sistema:x.sistema,localizacao:x.localizacao,quantidade_animais:n,mn_distribuida_kg:0,ms_distribuida_kg:0,custo_distribuido:0,custo_diaria_cabeca:0,origem_calculo:'CUSTO_MS_HISTORICO',fechado:true});continue;}
@@ -1029,7 +1047,7 @@ async function consumoPrepararDia(diaAutomatico=null){
   // histórica, enquanto a última movimentação anterior indica o destino.
   const movimentos=[];
   for(let ini=0;ini<20000;ini+=1000){
-   const m=await supa.from('movimentacoes_animais').select('animal_id,origem,destino,data_movimentacao').order('data_movimentacao',{ascending:true}).range(ini,ini+999);
+   const m=await supa.from('movimentacoes_animais').select('animal_id,origem,destino,data_movimentacao,peso_entrada_origem,data_entrada_origem').order('data_movimentacao',{ascending:true}).range(ini,ini+999);
    if(m.error)throw m.error;
    movimentos.push(...(m.data||[]));if((m.data||[]).length<1000)break;
   }
@@ -1037,16 +1055,17 @@ async function consumoPrepararDia(diaAutomatico=null){
   for(const m of movimentos){if(!m.animal_id)continue;const arr=porAnimalMov.get(String(m.animal_id))||[];arr.push(m);porAnimalMov.set(String(m.animal_id),arr);}
   const porLocal=new Map();
   for(const a of animais){
-   if(a.data_entrada&&a.data_entrada>dia)continue;
    // Não excluir animais vendidos depois da data analisada.
    if(a.data_saida&&a.data_saida<dia)continue;
    const arr=porAnimalMov.get(String(a.id))||[];
    const anterior=arr.filter(m=>m.data_movimentacao<=dia).at(-1);
    const posterior=arr.find(m=>m.data_movimentacao>dia);
-   const local=consumoDataNorm(anterior?.destino||posterior?.origem||a.localizacao);
+   if(a.data_entrada&&a.data_entrada>dia&&!posterior)continue;
+   const local=consumoDataNorm(posterior?.origem||anterior?.destino||a.localizacao);
+   const historico=posterior?{...a,peso_entrada:posterior.peso_entrada_origem,data_entrada:posterior.data_entrada_origem}:a;
    if(!local)continue;
    if(!porLocal.has(local))porLocal.set(local,[]);
-   porLocal.get(local).push(a);
+   porLocal.get(local).push(historico);
   }
 
   const diff=(d1,d0)=>Math.max(0,Math.floor((Date.parse(d1+'T12:00:00Z')-Date.parse(d0+'T12:00:00Z'))/86400000));
@@ -1166,39 +1185,38 @@ async function consumoReprocessarHistorico(){
  finally{el.value=original;consumoReprocessamentoManual=false;}
 }
 async function consumoAutoAposTrato(dia){
- const [r,cfg,hist]=await Promise.all([
-  supa.from('tratos_realizados').select('localizacao,sistema,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia),
-  supa.from('tratos_configuracao_currais').select('localizacao,percentuais'),
+ const [custos,hist]=await Promise.all([
+  supa.from('nutri_custos_diarios').select('sistema,localizacao,quantidade_animais,mn_distribuida_kg,ms_distribuida_kg,fechado').eq('data_trato',dia).eq('fechado',true),
   supa.from('nutri_consumo_historico').select('localizacao,indicador,valor').eq('data_referencia',dia)
  ]);
- for(const x of [r,cfg,hist])if(x.error)throw x.error;
- if(!r.data?.length)return;
- const sistemas=await nutriSistemasCompletos(dia,r.data,cfg.data||[]);
- const fechados=r.data.filter(x=>sistemas.has(consumoNorm(x.sistema)));
- if(!fechados.length)return;
+ for(const r of [custos,hist])if(r.error)throw r.error;
+ const fechados=(custos.data||[]).filter(x=>x.mn_distribuida_kg!==null&&Number.isFinite(Number(x.mn_distribuida_kg))&&Number(x.mn_distribuida_kg)>=0);
+ if(!fechados.length)return {pendenciasPV:[]};
  const chave=x=>consumoNorm(x.localizacao)+'|'+x.indicador;
  const existentes=new Map((hist.data||[]).map(x=>[chave(x),x]));
- const soma=x=>[1,2,3,4].reduce((v,n)=>v+Number(x['trato_'+n]??0),0);
- const novos=fechados.map(x=>({data_referencia:dia,localizacao:consumoNorm(x.localizacao),indicador:'CONSUMO_KG',valor:soma(x),origem:'SISTEMA'})).filter(x=>!existentes.has(chave(x)));
  const gravar=async linhas=>{if(!linhas.length)return;const ins=await supa.from('nutri_consumo_historico').upsert(linhas,{onConflict:'data_referencia,localizacao,indicador',ignoreDuplicates:true});if(ins.error)throw ins.error;};
- await gravar(novos);
- const faltam=new Set(fechados.filter(x=>!existentes.has(consumoNorm(x.localizacao)+'|PERCENTUAL_PV_MS')).map(x=>consumoNorm(x.localizacao)));
- const pendentes=[];
- if(faltam.size){
+ const registro=(x,indicador,valor)=>({data_referencia:dia,localizacao:consumoNorm(x.localizacao),indicador,valor,origem:'SISTEMA'});
+ const kg=fechados.map(x=>registro(x,'CONSUMO_KG',Number(x.mn_distribuida_kg))).filter(x=>!existentes.has(chave(x)));
+ await gravar(kg);
+ const faltam=fechados.filter(x=>!existentes.has(consumoNorm(x.localizacao)+'|PERCENTUAL_PV_MS'));
+ const pv=[];
+ if(faltam.some(x=>Number(x.mn_distribuida_kg)>0)){
   const preparado=await consumoPrepararDia(dia);
-  const pv=[];
-  for(const x of preparado||[]){if(!faltam.has(consumoNorm(x.local))||!sistemas.has(x.si))continue;
-   if(x.kg===0||(x.qtd>0&&x.pesoMedio>0&&x.ms>0))pv.push({data_referencia:dia,localizacao:x.local,indicador:'PERCENTUAL_PV_MS',valor:x.kg===0?0:x.kg*x.ms/(x.qtd*x.pesoMedio),origem:'SISTEMA'});
-   else pendentes.push(x.local);
+  const porLocal=new Map((preparado||[]).map(x=>[x.si+'|'+consumoNorm(x.local),x]));
+  for(const d of faltam){
+   const x=porLocal.get(consumoNorm(d.sistema)+'|'+consumoNorm(d.localizacao));
+   const q=Number(d.quantidade_animais),ms=Number(d.ms_distribuida_kg);
+   if(Number(d.mn_distribuida_kg)>0&&q>0&&ms>0&&x?.pesoMedio>0&&x.qtd===q&&!x.pendencias?.some(p=>p.includes('LOTAÇÃO INDIVIDUAL DIVERGENTE'))){pv.push(registro(d,'PERCENTUAL_PV_MS',ms/(q*x.pesoMedio)));}
   }
-  await gravar(pv);
  }
+ for(const d of faltam)if(Number(d.mn_distribuida_kg)===0&&Number(d.ms_distribuida_kg)===0)pv.push(registro(d,'PERCENTUAL_PV_MS',0));
+ await gravar(pv);
  const conf=await supa.from('nutri_consumo_historico').select('localizacao,indicador,valor').eq('data_referencia',dia);
  if(conf.error)throw conf.error;
  const salvos=new Map((conf.data||[]).map(x=>[chave(x),x]));
- const divergentes=fechados.filter(x=>{const v=salvos.get(consumoNorm(x.localizacao)+'|CONSUMO_KG');return !v||Math.abs(Number(v.valor)-soma(x))>.001;});
- if(divergentes.length)throw Error('CONSUMO HISTÓRICO DIVERGENTE EM '+dia+': '+divergentes.map(x=>x.localizacao).join(', ')+' — REVISÃO NECESSÁRIA, NÃO SOBRESCRITO.');
- const faltantes=fechados.filter(x=>!salvos.has(consumoNorm(x.localizacao)+'|PERCENTUAL_PV_MS'));
+ const divergentes=fechados.filter(x=>{const v=salvos.get(consumoNorm(x.localizacao)+'|CONSUMO_KG');return !v||Math.abs(Number(v.valor)-Number(x.mn_distribuida_kg))>.001;});
+ if(divergentes.length)throw Error('CONSUMO HISTÓRICO DIVERGENTE EM '+dia+': '+divergentes.map(x=>x.localizacao).join(', ')+' — NÃO SOBRESCRITO.');
+ const faltantes=fechados.filter(x=>{const v=salvos.get(consumoNorm(x.localizacao)+'|PERCENTUAL_PV_MS');return !v||v.valor===null||!Number.isFinite(Number(v.valor))||(Number(x.mn_distribuida_kg)>0&&Number(v.valor)<=0);});
  return {pendenciasPV:faltantes.map(x=>x.localizacao)};
 }
 // Falha em uma etapa não interrompe a outra; proteção contra execução concorrente no mesmo navegador.
@@ -1282,7 +1300,7 @@ async function consumoRecuperarPendenciasAutomaticamente(){
    .filter(x=>x.indicador==='CONSUMO_KG'&&Number(x.valor)>0)
    .map(x=>x.data_referencia));
   for(const dia of [...consumoDias].sort()){
-   await consumoReconciliarPendentesDia(dia);
+   await consumoAutoAposTrato(dia);
   }
  }catch(e){console.warn('RECUPERAÇÃO AUTOMÁTICA DO %PV PENDENTE:',e);}
  finally{if(campo)campo.value=anterior||'';consumoHistoricoRecuperacaoEmAndamento=false;}
@@ -4169,7 +4187,7 @@ async function carregarEstoqueInsumos(){
   }
   const diasDesde=(a,b)=>Math.round((Date.parse(b+'T12:00:00Z')-Date.parse(a+'T12:00:00Z'))/86400000);
   const mediaDiaria=x=>{
-    if(x.nome==='VINHAÇA DE SORGO E MILHO')return trHojeISO()>='2026-12-01'?4500:trHojeISO()>='2026-11-27'?2500:trHojeISO()>='2026-11-23'?2000:(trHojeISO()>='2026-11-07'?1500:(trHojeISO()>='2026-10-28'?1000:500));
+    if(x.nome==='VINHAÇA DE SORGO E MILHO')return postoKafeMetaDia(trHojeISO());
     const registro=consumos7.get(x.nome);
     if(!registro)return 0;
     const dias=Math.max(1,diasDesde(registro.primeira,hojeEstoque));
@@ -4219,40 +4237,16 @@ async function carregarEstoqueInsumos(){
 // Posto Kafé: consumo diário com limite pelo saldo físico disponível.
 // Histórico existente é preservado; nunca descontar dias anteriores à entrada.
 let __kafeBaixaEmAndamento=false;
+function postoKafeMetaDia(dia){return dia>='2026-12-10'?6000:dia>='2026-12-01'?4500:dia>='2026-11-27'?2500:dia>='2026-11-23'?2000:dia>='2026-11-07'?1500:dia>='2026-10-28'?1000:500;}
 async function postoKafeBaixaDiaria(){
- if(__kafeBaixaEmAndamento)return;
- __kafeBaixaEmAndamento=true;
- try{
-  const nome='VINHAÇA DE SORGO E MILHO';
-  const r=await supa.from('nutri_estoque_movimentos').select('data_movimento,tipo,quantidade_kg,observacao').eq('insumo_nome',nome).order('data_movimento',{ascending:true}).limit(10000);
+ if(__kafeBaixaEmAndamento)return __kafeBaixaEmAndamento;
+ const trabalho=(async()=>{
+  // O banco aplica a meta vigente e calcula somente o complemento faltante.
+  const r=await supa.rpc('nutri_posto_kafe_baixar_consumo',{p_ate:trHojeISO()});
   if(r.error)throw r.error;
-  const mov=r.data||[];
-  const entradas=mov.filter(x=>x.tipo==='ENTRADA'&&Number(x.quantidade_kg)>0);
-  if(!entradas.length)return;
-  const inicio=entradas[0].data_movimento;
-  const hoje=trHojeISO();
-  const jaBaixados=new Set(mov.filter(x=>/^CONSUMO_AUTO_POSTO_KAFE_([0-9]+(?:\.[0-9]+)?)KG_DIA:/.test(String(x.observacao||''))).map(x=>String(x.observacao).split(':').slice(-1)[0]));
-  let saldo=mov.reduce((v,x)=>v+(x.tipo==='ENTRADA'||x.tipo==='AJUSTE_POSITIVO'?1:-1)*Number(x.quantidade_kg||0),0);
-  const d=new Date(inicio+'T12:00:00Z'),fim=new Date(hoje+'T12:00:00Z');
-  for(;d<=fim;d.setUTCDate(d.getUTCDate()+1)){
-   const dia=d.toISOString().slice(0,10);
-   if(jaBaixados.has(dia))continue;
-   // Limitar o consumo ao estoque disponível: nunca gerar saldo negativo.
-   const consumoDia=dia>='2026-11-27'?2500:dia>='2026-11-23'?2000:(dia>='2026-11-07'?1500:(dia>='2026-10-28'?1000:500));
-   if(saldo<=0)continue;
-   // Reconsulta o estoque e as baixas do dia para evitar repetição entre sessões.
-   const chk=await supa.from('nutri_estoque_movimentos').select('id,tipo,quantidade_kg,observacao').eq('insumo_nome',nome).limit(10000);
-   if(chk.error)throw chk.error;
-   const atuais=chk.data||[];
-   if(atuais.some(x=>/^CONSUMO_AUTO_POSTO_KAFE_(200|500|1000|1500|[0-9]+(?:\.[0-9]+)?)KG_DIA:/.test(String(x.observacao||''))&&String(x.observacao).endsWith(':'+dia))){jaBaixados.add(dia);continue;}
-   const saldoAtual=atuais.reduce((v,x)=>v+(x.tipo==='ENTRADA'||x.tipo==='AJUSTE_POSITIVO'?1:-1)*Number(x.quantidade_kg||0),0);
-   const quantidade=Math.min(consumoDia,Math.max(0,saldoAtual));
-   if(quantidade<=0){saldo=0;continue;}
-   const ins=await supa.from('nutri_estoque_movimentos').insert({insumo_nome:nome,data_movimento:dia,tipo:'AJUSTE_NEGATIVO',quantidade_kg:quantidade,observacao:'CONSUMO_AUTO_POSTO_KAFE_'+quantidade+'KG_DIA:'+dia});
-   if(ins.error)throw ins.error;
-   jaBaixados.add(dia);saldo=saldoAtual-quantidade;
-  }
- }finally{__kafeBaixaEmAndamento=false;}
+  return r.data;
+ })().finally(()=>{__kafeBaixaEmAndamento=false;});
+ __kafeBaixaEmAndamento=trabalho;return trabalho;
 }
 async function postoKafeAtualizarConsumo(atualizarTela=false){
  const el=document.getElementById('kafe_consumo_fisico');
@@ -4264,7 +4258,7 @@ async function postoKafeAtualizarConsumo(atualizarTela=false){
   const entrada=mov.filter(x=>x.tipo==='ENTRADA'||x.tipo==='AJUSTE_POSITIVO').reduce((a,x)=>a+Number(x.quantidade_kg||0),0);
   const saida=mov.filter(x=>x.tipo==='AJUSTE_NEGATIVO').reduce((a,x)=>a+Number(x.quantidade_kg||0),0);
   const automaticas=mov.filter(x=>/^CONSUMO_AUTO_POSTO_KAFE_([0-9]+(?:\.[0-9]+)?)KG_DIA:/.test(String(x.observacao||'')));
-  if(el)el.innerHTML='<b>ENTRADAS: '+estoqueFmt(entrada)+' KG | SAÍDAS: '+estoqueFmt(saida)+' KG | SALDO: '+estoqueFmt(entrada-saida)+' KG</b><br>CONSUMO PADRÃO: '+(trHojeISO()>='2026-11-23'?'2.000':(trHojeISO()>='2026-11-07'?'1.500':(trHojeISO()>='2026-10-28'?'1.000':'500')))+' KG/DIA | DIAS COM BAIXA AUTOMÁTICA: '+automaticas.length+'<br><small>BAIXAS POR DATA, SEM DUPLICAÇÃO. CONSUMO FÍSICO INDEPENDENTE DA DIÁRIA.</small>';
+  if(el)el.innerHTML='<b>ENTRADAS: '+estoqueFmt(entrada)+' KG | SAÍDAS: '+estoqueFmt(saida)+' KG | SALDO: '+estoqueFmt(entrada-saida)+' KG</b><br>CONSUMO PADRÃO: '+estoqueFmt(postoKafeMetaDia(trHojeISO()))+' KG/DIA | DIAS COM BAIXA AUTOMÁTICA: '+new Set(automaticas.map(x=>x.data_movimento)).size+'<br><small>BAIXAS POR DATA, SEM DUPLICAÇÃO. CONSUMO FÍSICO INDEPENDENTE DA DIÁRIA.</small>';
   if(atualizarTela)await carregarEstoqueInsumos();
  }catch(e){if(el)el.textContent='ERRO NA BAIXA/CONSULTA DO CONSUMO: '+String(e.message||e);console.error('POSTO KAFE:',e);}
 }
@@ -7615,7 +7609,8 @@ async function tratosSalvarDistribuicao(){
   // Se a verificação falhar, a distribuição permanece salva e o erro é sinalizado.
   if(trData()>='2026-10-19') {
    try {
-     await nutriFecharIndicadores(trData());
+     const indicadores=await nutriFecharIndicadores(trData());
+     if(indicadores?.pendenciasPV?.length)trToast('TRATO SALVO. %PV PENDENTE: '+indicadores.pendenciasPV.join(', '),true);
    }catch(autoErro){
      console.warn('Trato salvo; falha apenas no cálculo %PV:',autoErro);
      trToast('TRATO SALVO. %PV PENDENTE: '+String(autoErro.message||autoErro),true);

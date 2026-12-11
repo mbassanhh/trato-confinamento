@@ -7867,40 +7867,51 @@ async function trHistoricoCarregar(){
   // MATRIZ DE DESVIOS POR LOCALIDADE: distribuição salva versus previsão histórica
   // da leitura do dia anterior, mesma origem utilizada no cadastro de tratos.
   const datasHistorico=[...new Set(realizados.map(x=>x.data_trato))].sort();
-  const datasAnteriores=[...new Set(datasHistorico.map(d=>{const t=new Date(d+'T12:00:00');t.setDate(t.getDate()-1);return [t.getFullYear(),String(t.getMonth()+1).padStart(2,'0'),String(t.getDate()).padStart(2,'0')].join('-')}))];
-  const normHist=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim().replace(/^([AB][1-5])$/,'BAIA $1').replace(/^CONF ([AB])0?([1-5])$/,'BAIA $1$2').replace(/^SAO GUILHERME (ACIMA|ALTO)$/,'SAO GUILHERME CIMA');
-  const prevHist=new Map();
-  if(datasAnteriores.length){
-    const [cur,lc,sc]=await Promise.all([
-      supa.from('currais').select('id,codigo'),
-      supa.from('leituras_cocho').select('data_leitura,curral_id,total_previsto').in('data_leitura',datasAnteriores),
-      supa.from('semi_leituras_cocho').select('data_leitura,localizacao,total_previsto').in('data_leitura',datasAnteriores)
+  const anteriorHist=d=>{const t=new Date(d+'T12:00:00');t.setDate(t.getDate()-1);return [t.getFullYear(),String(t.getMonth()+1).padStart(2,'0'),String(t.getDate()).padStart(2,'0')].join('-')};
+  const datasAnteriores=[...new Set(datasHistorico.map(anteriorHist))];
+  const normHist=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/\s+/g,' ').trim().replace(/^([AB][1-5])$/,'BAIA $1').replace(/^CONF ([AB])0?([1-5])$/,'BAIA $1$2').replace(/^SAO GUILHERME (CIMA|ALTO)$/,'SAO GUILHERME ACIMA');
+  // Canonicaliza apenas dentro do mesmo sistema e dia. Aliases idênticos não são somados.
+  const histMap=new Map();
+  for(const r of realizados){const nome=normHist(r.localizacao),key=r.sistema+'|'+nome+'|'+r.data_trato;let v=histMap.get(key);if(!v){v={...r,localizacao:nome,conflito:false};histMap.set(key,v);continue;}for(let n=1;n<=4;n++){const k='trato_'+n;if(r[k]==null)continue;if(v[k]==null)v[k]=r[k];else if(Number(v[k])!==Number(r[k]))v.conflito=true;}}
+  const historico=[...histMap.values()];
+  const prevHist=new Map(),gradeHist=new Map(),fechadosHist=new Set();
+  const diasConsulta=[...new Set([...datasHistorico,...datasAnteriores])].sort();
+  if(diasConsulta.length){
+    const [cur,lc,sc,gr,df]=await Promise.all([
+      todas(supa.from('currais').select('id,codigo').order('id')),
+      todas(supa.from('leituras_cocho').select('data_leitura,curral_id,total_previsto').gte('data_leitura',diasConsulta[0]).lte('data_leitura',diasConsulta.at(-1)).order('id')),
+      todas(supa.from('semi_leituras_cocho').select('data_leitura,localizacao,total_previsto').gte('data_leitura',diasConsulta[0]).lte('data_leitura',diasConsulta.at(-1)).order('id')),
+      todas(supa.from('cocho_ajustes_previsao').select('id,data_leitura,motivo').eq('sistema','CONTROLE').like('motivo','TRATOS_ESTADO:%').gte('data_leitura',diasConsulta[0]).lte('data_leitura',diasConsulta.at(-1)).order('id')),
+      todas(supa.from('tratos_ajustes_df').select('id,data_referencia,sistema,observacao').eq('tipo','SOBRA_VAGAO').like('observacao','FECHAMENTO_MOVEL_DIA:%').gte('data_referencia',diasConsulta[0]).lte('data_referencia',diasConsulta.at(-1)).order('id'))
     ]);
-    for(const x of [cur,lc,sc])if(x.error)throw x.error;
-    const nomesCur=new Map((cur.data||[]).map(x=>[String(x.id),x.codigo]));
-    for(const x of lc.data||[]){const nome=nomesCur.get(String(x.curral_id));if(nome&&x.total_previsto!=null)prevHist.set('CONFINAMENTO|'+normHist(nome)+'|'+x.data_leitura,Number(x.total_previsto));}
-    for(const x of sc.data||[]){if(x.total_previsto!=null)prevHist.set('SEMI|'+normHist(x.localizacao)+'|'+x.data_leitura,Number(x.total_previsto));}
+    const nomesCur=new Map(cur.data.map(x=>[String(x.id),x.codigo]));
+    for(const x of lc.data){const nome=nomesCur.get(String(x.curral_id));if(nome&&x.total_previsto!=null)prevHist.set('CONFINAMENTO|'+normHist(nome)+'|'+x.data_leitura,Number(x.total_previsto));}
+    for(const x of sc.data){if(x.total_previsto!=null)prevHist.set('SEMI|'+normHist(x.localizacao)+'|'+x.data_leitura,Number(x.total_previsto));}
+    const ultimas=new Map();for(const x of gr.data)ultimas.set(x.data_leitura,x);
+    for(const [dia,x] of ultimas){try{const g=JSON.parse(x.motivo.slice('TRATOS_ESTADO:'.length));if(g.dia!==dia||!g.registros)continue;for(const [k,v] of Object.entries(g.registros)){if(!v.__sistema||v.comDieta===false||v.total==null)continue;const p=Number(v.total);if(Number.isFinite(p)&&p>=0)gradeHist.set(v.__sistema+'|'+normHist(v.__local||k)+'|'+dia,p);}}catch(e){console.warn('GRADE HISTÓRICA INVÁLIDA',dia);}}
+    for(const x of df.data)fechadosHist.add(x.sistema+'|'+x.data_referencia);
   }
+  const hojeHist=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());
   const desvioPorLocal=sistemas.map(sis=>{
-    const rr=realizados.filter(r=>r.sistema===sis);
+    const rr=historico.filter(r=>r.sistema===sis);
     const datas=[...new Set(rr.map(r=>r.data_trato))].sort((a,b)=>b.localeCompare(a));
     const nomesLoc=[...new Set(rr.map(r=>normHist(r.localizacao)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
     const valores=new Map();
-    for(const r of rr){const nome=normHist(r.localizacao),t=new Date(r.data_trato+'T12:00:00');t.setDate(t.getDate()-1);const anterior=[t.getFullYear(),String(t.getMonth()+1).padStart(2,'0'),String(t.getDate()).padStart(2,'0')].join('-');const p=prevHist.get(sis+'|'+nome+'|'+anterior);const vs=[1,2,3,4].map(n=>r['trato_'+n]);const realizado=vs.reduce((a,v)=>a+Number(v||0),0);const tem=vs.some(v=>v!=null);valores.set(nome+'|'+r.data_trato,tem&&p>0?(realizado-p)/p*100:null);}
+    for(const r of rr){const nome=r.localizacao,key=sis+'|'+nome+'|'+r.data_trato;const p=gradeHist.get(key)??prevHist.get(sis+'|'+nome+'|'+anteriorHist(r.data_trato));const vs=[1,2,3,4].map(n=>r['trato_'+n]);const realizado=vs.reduce((a,v)=>a+Number(v||0),0);const tem=vs.some(v=>v!=null);const concluido=r.data_trato<hojeHist||fechadosHist.has(sis+'|'+r.data_trato);valores.set(nome+'|'+r.data_trato,!r.conflito&&concluido&&tem&&p>0?(realizado-p)/p*100:null);}
     const cel=v=>v==null?'—':'<span class="hist-dv '+(Math.abs(v)<1?'hist-dv-ok':Math.abs(v)<2?'hist-dv-1':Math.abs(v)<3?'hist-dv-2':'hist-dv-3')+'">'+(v>0?'+':'')+fmt(v)+'%</span>';
     const linhas=nomesLoc.map(nome=>{const v=datas.map(d=>valores.get(nome+'|'+d)).filter(v=>v!=null);const media=v.length?v.reduce((a,b)=>a+b,0)/v.length:null;return {nome,media,cols:datas.map(d=>cel(valores.get(nome+'|'+d)))};}).sort((a,b)=>(b.media??-Infinity)-(a.media??-Infinity));
     const medias=datas.map(d=>{const v=nomesLoc.map(n=>valores.get(n+'|'+d)).filter(x=>x!=null);return v.length?v.reduce((a,b)=>a+b,0)/v.length:null});
     const todas=linhas.flatMap(x=>datas.map(d=>valores.get(x.nome+'|'+d)).filter(v=>v!=null));
     const mediaGeral=todas.length?todas.reduce((a,b)=>a+b,0)/todas.length:null;
     const tabela=table(['CURRAL / LOCALIDADE','MÉDIA',...datas.map(d=>esc(dataCtrl(d)))],[...linhas.map(x=>[esc(x.nome),cel(x.media),...x.cols]),['<strong>MÉDIA DESVIO GERAL</strong>',cel(mediaGeral),...medias.map(cel)]]);
-    return '<h3>HISTÓRICO DE DESVIOS DE DISTRIBUIÇÃO (%) — '+nomeSistema(sis)+'</h3><p style="font-size:12px">REALIZADO SALVO ÷ PREVISÃO DA LEITURA DO DIA ANTERIOR − 1. MÉDIA ARITMÉTICA DOS DIAS COM DADOS. VERDE: ABAIXO DE 1%; AMARELO: DE 1% A MENOS DE 2%; LARANJA: DE 2% A MENOS DE 3%; VERMELHO: A PARTIR DE 3%. SEM PREVISÃO HISTÓRICA: —.</p>'+(linhas.length?'<div class="hist-desvio-matriz">'+tabela+'</div>':'<div class="empty">SEM REGISTROS NO PERÍODO.</div>');
+    return '<h3>HISTÓRICO DE DESVIOS DE DISTRIBUIÇÃO (%) — '+nomeSistema(sis)+'</h3><p style="font-size:12px">REALIZADO SALVO ÷ PREVISÃO OFICIAL DA DATA (OU LEITURA ANTERIOR, SE AUSENTE) − 1. DIA EM ANDAMENTO SEM DESVIO ATÉ O FECHAMENTO. MÉDIA DOS DIAS COM DADOS. VERDE: ABAIXO DE 1%; AMARELO: DE 1% A MENOS DE 2%; LARANJA: DE 2% A MENOS DE 3%; VERMELHO: A PARTIR DE 3%. SEM PREVISÃO HISTÓRICA: —.</p>'+(linhas.length?'<div class="hist-desvio-matriz">'+tabela+'</div>':'<div class="empty">SEM REGISTROS NO PERÍODO.</div>');
   }).join('');
   loc.innerHTML=desvioPorLocal+'<div id="hist_tr_mn_matriz"></div>';
   const matrizMn=document.getElementById('hist_tr_mn_matriz');
   // Matriz consolidada: linhas = currais/localidades; colunas = dias; valor = soma MN realizada.
   // NULL indica ausência de lançamento; ZERO é um lançamento válido.
   matrizMn.innerHTML=sistemas.map(sis=>{
-    const registros=realizados.filter(r=>r.sistema===sis);
+    const registros=historico.filter(r=>r.sistema===sis);
     const datas=[...new Set(registros.map(r=>r.data_trato))].sort((a,b)=>b.localeCompare(a));
     const locais=[...new Set(registros.map(r=>r.localizacao))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
     const matriz=new Map();
@@ -7908,7 +7919,7 @@ async function trHistoricoCarregar(){
       const campos=[1,2,3,4].map(n=>r['trato_'+n]);
       const preenchido=campos.some(v=>v!==null&&v!==undefined);
       const total=campos.reduce((s,v)=>s+(v===null||v===undefined?0:Number(v)),0);
-      matriz.set(r.localizacao+'|'+r.data_trato,preenchido?total:null);
+      matriz.set(r.localizacao+'|'+r.data_trato,preenchido&&!r.conflito?total:null);
     }
     const cabecalho=['CURRAL / LOCALIDADE','TOTAL DO PERÍODO (KG)',...datas.map(d=>esc(dataCtrl(d)))];
     const linhas=locais.map(nome=>{
@@ -7933,7 +7944,7 @@ async function trHistoricoCarregar(){
       linhas.push(['<strong>TOTAL</strong>','<strong>'+fmt(geral)+'</strong>',...totais.map(v=>'<strong>'+v+'</strong>')]);
     }
     return '<h3>DISTRIBUIÇÃO CONSOLIDADA MN (KG) — '+nomeSistema(sis)+'</h3>'+
-      '<p style="font-size:12px;margin:6px 0 10px">CURRAIS NAS LINHAS E DIAS NAS COLUNAS. ZERO É REGISTRO VÁLIDO; — SIGNIFICA SEM TRATO.</p>'+
+      '<p style="font-size:12px;margin:6px 0 10px">CURRAIS NAS LINHAS E DIAS NAS COLUNAS. ZERO É REGISTRO VÁLIDO; — SIGNIFICA SEM LANÇAMENTO OU REGISTROS DIVERGENTES A CONFERIR.</p>'+
       (linhas.length?'<div class="hist-mn-consolidada">'+table(cabecalho,linhas)+'</div>':'<div class="empty">SEM DISTRIBUIÇÕES SALVAS NO PERÍODO.</div>');
   }).join('')+'<div class="notice">TOTAL DE MATÉRIA NATURAL (MN) EFETIVAMENTE DISTRIBUÍDA POR LOCALIDADE E DIA. O PREVISTO HISTÓRICO POR CURRAL NÃO ESTÁ ARMAZENADO NESTA TABELA.</div>';
  }catch(e){resumo.textContent='ERRO AO CONSULTAR HISTÓRICO: '+String(e.message||e)}

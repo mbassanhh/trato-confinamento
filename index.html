@@ -1502,15 +1502,16 @@ async function consumoHistoricoRenderInterno(){
    html+='</tr></thead><tbody>';
    for(const [loc,ref] of keys){
     if(!localVisivel(loc))continue;
-    const vs=subset.map(d=>m.get(loc+'|'+d)).filter(x=>x!==undefined);
+    const inicioNovo=inicioNovoCicloLocal(loc,trHojeISO());
+    const vs=subset.filter(d=>!inicioNovo||d>=inicioNovo).map(d=>m.get(loc+'|'+d)).filter(x=>x!==undefined);
     const historicoPlanilha=kind==='MS_CAB_DIA'?[]:CONSUMO_PLANILHA_DADOS.filter(x=>x.indicador===kind&&consumoNorm(x.localizacao)===loc&&!(sgSemAnimais.has(loc)&&x.data_referencia<'2026-10-30'));
     const datasBase=new Set(historicoPlanilha.map(x=>x.data_referencia));
     const ultimaDataBase=historicoPlanilha.map(x=>x.data_referencia).sort().at(-1)||'';
     const novosDias=fonte.filter(x=>consumoNorm(x.localizacao)===loc&&x.data_referencia>ultimaDataBase&&!datasBase.has(x.data_referencia));
     const baseValida=kind!=='MS_CAB_DIA'&&!sgSemAnimais.has(loc)&&ref.media!==null&&ref.media!==undefined&&Number.isFinite(Number(ref.media));
     const qtdBase=historicoPlanilha.length;
-    const media=baseValida&&qtdBase?(Number(ref.media)*qtdBase+novosDias.reduce((a,x)=>a+Number(x.valor),0))/(qtdBase+novosDias.length):(vs.length?vs.reduce((a,b)=>a+b,0)/vs.length:null);
-    const diasHistorico=baseValida&&qtdBase?qtdBase+novosDias.length:vs.length;
+    const media=inicioNovo?(vs.length?vs.reduce((a,b)=>a+b,0)/vs.length:0):baseValida&&qtdBase?(Number(ref.media)*qtdBase+novosDias.reduce((a,x)=>a+Number(x.valor),0))/(qtdBase+novosDias.length):(vs.length?vs.reduce((a,b)=>a+b,0)/vs.length:null);
+    const diasHistorico=inicioNovo?vs.length:baseValida&&qtdBase?qtdBase+novosDias.length:vs.length;
     // MESMO TOTAL DE DIAS DA VISÃO DE %PV, NÃO A CONTAGEM DE FECHAMENTOS DE MS.
     if(kind==='PERCENTUAL_PV_MS')diasPorLocalPV.set(loc,diasHistorico);
     const dias=kind==='MS_CAB_DIA'?(diasPorLocalPV.get(loc)??null):diasHistorico;
@@ -1538,7 +1539,8 @@ function consumoImprimirDezDias(kind){
  const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const rows=vista.linhas.map(r=>{
   const vals=datas.map(d=>vista.values.get(r.loc+'|'+d));
-  const validos=vals.filter(v=>v!==undefined&&v!==null&&Number.isFinite(v));
+  const inicioNovo=inicioNovoCicloLocal(r.loc,trHojeISO());
+  const validos=vals.filter((v,i)=>(!inicioNovo||datas[i]>=inicioNovo)&&v!==undefined&&v!==null&&Number.isFinite(v));
   const media=validos.length?validos.reduce((a,b)=>a+b,0)/validos.length:null;
   return '<tr><td>'+esc(r.localidade)+'</td><td>'+validos.length+'</td><td><b>'+fmt(media)+'</b></td>'+vals.map(v=>'<td>'+fmt(v)+'</td>').join('')+'</tr>';
  }).join('');
@@ -2972,7 +2974,7 @@ function diariaMediaOficialDosDados(local,limite,fonte,sistema=null){
  for(const x of diariasCalculadas.values())if(pertence(x)&&!datas.has(x.data_trato)&&x.custo_diaria_cabeca!=null&&Number(x.quantidade_animais)>0&&Number.isFinite(Number(x.custo_diaria_cabeca)))historico.push(x);
  const serie=new Map();for(const x of historico)if(x.data_trato<=fim&&x.custo_diaria_cabeca!=null&&Number(x.quantidade_animais)>0&&Number.isFinite(Number(x.custo_diaria_cabeca)))serie.set(x.data_trato,Number(x.custo_diaria_cabeca));
  for(const [d,v] of Object.entries(DIARIAS_OFICIAIS_PLANILHA_26_10[chave]||{}))if(d<=fim&&v!=null&&Number.isFinite(Number(v)))serie.set(d,Number(v));
- const media=mediaDiariaComReferencia(MEDIA_HISTORICA_REFERENCIA_22_10[si+'|'+chave]||null,serie,fim);
+ const media=mediaDiariaCicloLocal(chave,MEDIA_HISTORICA_REFERENCIA_22_10[si+'|'+chave]||null,serie,fim);
  return media===null?null:Math.round((media+Number.EPSILON)*100)/100;
 }
 async function diariaMediaPeriodoUnificada(local,limite,inicioCiclo){
@@ -2985,6 +2987,13 @@ function custoAtualCicloLeilao(dias,diaria){
  if(dias===0)return 0;
  if(!Number.isFinite(diaria)||diaria<=0)return null;
  return Math.round((dias*diaria+Number.EPSILON)*100)/100;
+}
+function inicioNovoCicloLocal(local,limite){return _normalizaDiaria(local)==='SAO GUILHERME BAIXO'&&limite>='2026-12-11'?'2026-12-11':null;}
+function mediaDiariaCicloLocal(local,ref,serie,limite){
+ const inicio=inicioNovoCicloLocal(local,limite);
+ if(!inicio)return mediaDiariaComReferencia(ref,serie,limite);
+ const vals=[...serie].filter(([d,v])=>d>=inicio&&d<=limite&&v!=null&&Number.isFinite(Number(v))).map(([d,v])=>Number(v));
+ return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:0;
 }
 function mediaDiariaComReferencia(ref,serie,limite){
  const base=ref&&ref.ate<=limite&&Number(ref.dias)>0&&Number.isFinite(Number(ref.media))?Number(ref.dias):0;
@@ -3323,8 +3332,9 @@ async function finPrepararCustosLeilao(registros){
   const chave=normal(local);
   const sistema=(chave.startsWith('BAIA ')||chave==='VINHACA'||chave==='BARRACAO'||chave==='CASINHA CARLINHOS'||/^PASTO [AB][12]$/.test(chave)||chave==='SEDE PIQUETE'||chave.startsWith('PIQUETEAMENTO ')||chave==='MOMBACA')?'CONFINAMENTO':'SEMI';
   const ref=window.__mediaHistoricaReferenciaFinanceiro[sistema+'|'+chave]||window.__mediaHistoricaReferenciaFinanceiro['SEMI|'+chave]||null;
-  const baseDias=ref&&ref.ate<limite?Number(ref.dias)||0:0;
-  const posteriores=(porLocal.get(chave)||[]).filter(d=>d.data_trato<limite&&(!ref||!baseDias||d.data_trato>ref.ate));
+  const inicioNovo=inicioNovoCicloLocal(chave,limite);
+  const baseDias=!inicioNovo&&ref&&ref.ate<limite?Number(ref.dias)||0:0;
+  const posteriores=(porLocal.get(chave)||[]).filter(d=>d.data_trato<limite&&(!inicioNovo||d.data_trato>=inicioNovo)&&(!ref||!baseDias||d.data_trato>ref.ate));
   const n=baseDias+posteriores.length;
   return n?(baseDias*Number(ref?.media||0)+posteriores.reduce((t,d)=>t+Number(d.custo_diaria_cabeca),0))/n:null;
  };
@@ -3872,12 +3882,12 @@ async function renderDashboardEstoque(){
     const ref=MEDIA_HISTORICA_REFERENCIA_22_10['CONFINAMENTO|'+chave]||MEDIA_HISTORICA_REFERENCIA_22_10['SEMI|'+chave]||null;
     const serie=new Map();for(const r of historico)if(r.custo_diaria_cabeca!=null&&Number.isFinite(Number(r.custo_diaria_cabeca))&&Number(r.quantidade_animais)>0)serie.set(r.data_trato,Number(r.custo_diaria_cabeca));
     for(const [d,v] of Object.entries(DIARIAS_OFICIAIS_PLANILHA_26_10[chave]||{}))if(v!=null&&Number.isFinite(Number(v)))serie.set(d,Number(v));
-    const media=mediaDiariaComReferencia(ref,serie,trHojeISO());if(media!==null)mediasDiarias.set(chave,{soma:media,dias:1});
+    const media=mediaDiariaCicloLocal(chave,ref,serie,trHojeISO());if(media!==null)mediasDiarias.set(chave,{soma:media,dias:1});
   }
   // Localidades sem lançamentos novos continuam exibindo sua referência histórica.
   for(const [key,ref] of Object.entries(window.__mediaHistoricaReferenciaFinanceiro)){
     const [si,...partes]=key.split('|'),chave=norm(partes.join('|'));
-    if(!mediasDiarias.has(chave)&&Number(ref.dias)>0)mediasDiarias.set(chave,{soma:Number(ref.media)*Number(ref.dias),dias:Number(ref.dias)});
+    if(!mediasDiarias.has(chave)&&Number(ref.dias)>0)mediasDiarias.set(chave,{soma:inicioNovoCicloLocal(chave,trHojeISO())?0:Number(ref.media)*Number(ref.dias),dias:Number(ref.dias)});
   }
   const rows=q.data||[], mapa=new Map(); (ativos.data||[]).forEach(x=>{const n=norm(x.localizacao);if(n&&n!=='REPOSITORIO')mapa.set(n,(mapa.get(n)||0)+1);});
   const categoriasOrdem=['VACA','BEZERRO','BEZERRA','GARROTE','BOI','NOVILHA'];
@@ -4050,7 +4060,8 @@ ${gm!==null?`<div><span style="color:#315d4b;font-weight:800">GMD REAL DAS SAÍD
     const gmdSemi=taxasSemi.length?taxasSemi.reduce((a,b)=>a+b,0)/taxasSemi.length:null;
     const cd=ultimosCustos.get(nome),md=mediasDiarias.get(nome);
     const custo=md&&md.dias>0?md.soma/md.dias:NaN;
-    const consumo=consumoMSPorCabecaFechado(cd);
+    const inicioNovo=inicioNovoCicloLocal(nome,trHojeISO());
+    const consumo=inicioNovo&&(!cd||cd.data_trato<inicioNovo)?0:consumoMSPorCabecaFechado(cd);
     extra=`<div style="margin-top:8px;font-size:10px;line-height:1.9;color:#59636b">
     <div><span style="color:#315d4b;font-weight:800">PESO ENTRADA MÉDIO:</span> <strong>${pesoMed===null?'—':pesoMed.toFixed(1)+' kg'}</strong></div>
     <div><span style="color:#315d4b;font-weight:800">DIAS:</span> <strong>${diasMed===null?'—':diasMed}</strong></div>

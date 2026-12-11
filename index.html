@@ -787,6 +787,7 @@ function consumoMSPorCabecaFechado(cd){
  return Number.isFinite(ms)&&ms>=0&&Number.isFinite(q)&&q>0?ms/q:NaN;
 }
 async function consultarFonteDiariasOficial(){
+ await carregarCiclosNutricionaisLocal();
   const rows=[];
   for(let inicio=0;;inicio+=1000){
    const r=await supa.from('nutri_custos_diarios').select('data_trato,sistema,localizacao,quantidade_animais,mn_distribuida_kg,ms_distribuida_kg,custo_diaria_cabeca,fechado').eq('fechado',true).order('data_trato',{ascending:false}).order('id').range(inicio,inicio+999);
@@ -1324,6 +1325,7 @@ async function consumoHistoricoRenderInterno(){
  // Nunca substitui percentuais existentes e não inventa peso de animal.
  // Histórico é somente leitura. Recuperação de pendências exige ação explícita do administrador.
  try{
+ await carregarCiclosNutricionaisLocal();
   const todos=[];
   for(let start=0;start<100000;start+=1000){
    const p=await supa.from('nutri_consumo_historico').select('data_referencia,localizacao,indicador,valor').order('data_referencia',{ascending:true}).range(start,start+999);
@@ -2992,7 +2994,13 @@ function custoAtualCicloLeilao(dias,diaria){
  if(!Number.isFinite(diaria)||diaria<=0)return null;
  return Math.round((dias*diaria+Number.EPSILON)*100)/100;
 }
-function inicioNovoCicloLocal(local,limite){return ['SAO GUILHERME BAIXO','PASTO A2'].includes(_normalizaDiaria(local))&&limite>='2026-12-11'?'2026-12-11':null;}
+var ciclosNutricionaisLocal = new Map();
+async function carregarCiclosNutricionaisLocal(){
+ const mapa=new Map();
+ for(let i=0;;i+=1000){const r=await supa.from('nutri_ciclos_localidades').select('localizacao,inicio,id').order('id').range(i,i+999);if(r.error)throw r.error;for(const c of r.data||[]){const k=_normalizaDiaria(c.localizacao);if(!mapa.has(k))mapa.set(k,[]);mapa.get(k).push(c.inicio);}if((r.data||[]).length<1000)break;}
+ ciclosNutricionaisLocal=mapa;
+}
+function inicioNovoCicloLocal(local,limite){return (ciclosNutricionaisLocal.get(_normalizaDiaria(local))||[]).filter(d=>d<=limite).sort().at(-1)||null;}
 function mediaDiariaCicloLocal(local,ref,serie,limite){
  const inicio=inicioNovoCicloLocal(local,limite);
  if(!inicio)return mediaDiariaComReferencia(ref,serie,limite);
@@ -3329,6 +3337,7 @@ async function finPrepararCustosLeilao(registros){
  }
  const normal=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
  const ultima=new Map();for(const m of movimentos){if(normal(m.destino)==='LEILAO'&&!ultima.has(m.animal_id))ultima.set(m.animal_id,m)}
+ await carregarCiclosNutricionaisLocal();
  const diarios=[];
  for(let i=0;i<10000;i+=1000){const r=await supa.from('nutri_custos_diarios').select('localizacao,data_trato,custo_diaria_cabeca,quantidade_animais,fechado').eq('fechado',true).order('data_trato',{ascending:false}).range(i,i+999);if(r.error)throw r.error;diarios.push(...(r.data||[]));if((r.data||[]).length<1000)break;}
  const porLocal=new Map();for(const d of diarios){const k=normal(d.localizacao);if(!porLocal.has(k))porLocal.set(k,[]);if(d.custo_diaria_cabeca!==null&&Number.isFinite(Number(d.custo_diaria_cabeca))&&Number(d.quantidade_animais)>0)porLocal.get(k).push(d)}
@@ -3845,6 +3854,7 @@ async function renderDashboardEstoque(){
  const k=$('dashKpis'),g=$('dashGraficos'),st=$('dashStatusResumo'); if(!k||!g)return; atualizarPendenciasAbateDashboard();
 
  try{
+ await carregarCiclosNutricionaisLocal();
   const ativosTodos=[];
   for(let ini=0;;ini+=1000){
    const pg=await supa.from('animais').select('id,brinco,localizacao,gmd,data_entrada,peso_entrada,sexo,categoria_animal,dias_acumulados_confinamento,origem_compra,data_compra,marca,data_chegada,peso_chegada,entrada_lote_id,observacao').eq('status','ATIVO').order('id',{ascending:true}).range(ini,ini+999);
@@ -3913,6 +3923,7 @@ async function renderDashboardEstoque(){
     if(!local||!/^\d{4}-\d{2}-\d{2}$/.test(dia))continue;
     if(!inicioCiclo.has(local)||dia<inicioCiclo.get(local))inicioCiclo.set(local,dia);
   }
+  for(const local of inicioCiclo.keys()){const novo=inicioNovoCicloLocal(local,trHojeISO());if(novo)inicioCiclo.set(local,novo);}
   const vendidosPor=new Map(),gmds=new Map();
   for(const x of v.data||[]){
     // ORIGEM da venda é a localidade de saída; localização é fallback para

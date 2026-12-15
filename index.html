@@ -5260,7 +5260,7 @@ async function tgHomRecuperarCarregamentosBanco(){
  const dia=tgHomDia(),sistema=tgSistema;
  try{
   const q=await supa.from('tratos_carregamentos')
-   .select('id,carga,carregado_kg,tratos_carregamento_ingredientes(insumo_id,carregado_kg)')
+   .select('id,carga,dieta_versao_id,carregado_kg,tratos_carregamento_ingredientes(insumo_id,previsto_kg,carregado_kg)')
    .eq('data_trato',dia).eq('sistema',sistema);
   if(q.error)throw q.error;
   if(dia!==tgHomDia()||sistema!==tgSistema)return;
@@ -5326,7 +5326,28 @@ async function tgHomRecuperarCarregamentosBanco(){
    const plano=tgHomFicha.planos?.[n];
    if(!plano)continue;
    const itens=carga.tratos_carregamento_ingredientes||[];
-   const esperados=plano.ingredientes||[];
+   // A carga gravada pertence à sua versão histórica, não à dieta ativa agora.
+    const versaoGravada=String(carga.dieta_versao_id||'');
+    let esperados=plano.ingredientes||[];
+    if(!versaoGravada)throw Error('CARREGAMENTO '+n+' SEM VERSÃO DE DIETA REGISTRADA.');
+    if(versaoGravada!==String(tgHomFicha.versaoDieta)){
+     const historico=await supa.from('nutri_dieta_itens').select('insumo_id').eq('versao_id',versaoGravada);
+     if(historico.error)throw historico.error;
+     const ids=(historico.data||[]).map(i=>String(i.insumo_id));
+     if(!ids.length||new Set(ids).size!==ids.length)throw Error('DIETA HISTÓRICA '+versaoGravada+' INCOMPLETA OU DUPLICADA.');
+     const nomes=await supa.from('nutri_insumos').select('id,nome').in('id',ids);
+     if(nomes.error)throw nomes.error;
+     const mapa=new Map((nomes.data||[]).map(i=>[String(i.id),i.nome]));
+     if(ids.some(id=>!mapa.get(id)))throw Error('INSUMO DA DIETA HISTÓRICA NÃO IDENTIFICADO.');
+     esperados=trOrdenarIngredientes(ids.map(id=>[mapa.get(id),0,id]));
+    }
+    if(dia!==tgHomDia()||sistema!==tgSistema)return;
+    const fichaRecuperada={...plano,ingredientes:esperados.map(x=>{
+     const item=itens.find(i=>String(i.insumo_id)===String(x[2]));
+     if(!item||item.previsto_kg==null||!Number.isFinite(Number(item.previsto_kg))||Number(item.previsto_kg)<0)
+      throw Error('PREVISÃO HISTÓRICA DO CARREGAMENTO '+n+' INVÁLIDA.');
+     return [x[0],Number(item.previsto_kg),x[2]];
+    })};
    if(itens.length!==esperados.length)throw Error('CARREGAMENTO '+n+' INCOMPLETO OU COM QUANTIDADE DE INGREDIENTES DIFERENTE.');
    const registros={};
    for(let j=0;j<esperados.length;j++){
@@ -5341,8 +5362,8 @@ async function tgHomRecuperarCarregamentosBanco(){
    if(Math.abs(total-Number(carga.carregado_kg))>0.01)throw Error('TOTAL DO CARREGAMENTO '+n+' DIVERGENTE NO BANCO.');
    local.registros=registros;
    local.fase='aguardando_distribuicao';
-   local.planoCongelado=JSON.parse(JSON.stringify(plano));
-   local.versaoDieta=tgHomFicha.versaoDieta;
+   local.planoCongelado=JSON.parse(JSON.stringify(fichaRecuperada));
+    local.versaoDieta=versaoGravada;
    local.recuperadoDoBanco=true;
    tgHomSalvar(local,n);
   }

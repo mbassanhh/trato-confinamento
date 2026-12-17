@@ -5103,7 +5103,7 @@ async function tgHomCarregarFicha(){
   const planos={};
   for(const n of (sistemaSolicitado==='SEMI'?[1]:[1,2,3,4])){
    const idx=n-1;
-   planos[n]={ingredientes:ingredientes.map(i=>[i.nome,cargas[idx]*i.frac,i.id]),currais:tgOrdenarCurrais(locais.filter(l=>l.divisao[idx]>0||(sistemaSolicitado==='CONFINAMENTO'&&l.realizados?.[idx]!=null)).map(l=>[l.nome,l.divisao[idx]]))};
+   planos[n]={ingredientes:ingredientes.map(i=>[i.nome,cargas[idx]*i.frac,i.id]),currais:tgOrdenarCurrais(locais.filter(l=>l.divisao[idx]>0||(sistemaSolicitado==='CONFINAMENTO'&&Number(l.realizados?.[idx])>0)).map(l=>[l.nome,l.divisao[idx]]))};
   }
   // Carga 4: mesma fonte oficial das cargas 1-3; não substituir por leitura antiga.
   if(!vigente())return;
@@ -5235,8 +5235,15 @@ function tgHomLista(n,fase){
  }
  return lista;
 }
+// ROTA: previsão zero não exige visita, mesmo em fichas antigas congeladas.
+// Manter índices originais para não reassociar pesos, horários ou tratadores.
+function tgHomItemPendente(item,i,d,etapa){
+ if(etapa==='currais'&&!(Number(item?.[1])>0))return false;
+ return !Object.prototype.hasOwnProperty.call(d.registros||{},(etapa==='ingredientes'?'I':'C')+i);
+}
+function tgHomDistribuicaoCompleta(lista,d){return !lista.some((x,j)=>tgHomItemPendente(x,j,d,'currais'));}
 let tgAtualizandoMetas=false,tgMetasPendentes=false;
-function tgHomPronto(n){return !tgAtualizandoMetas&&!tgMetasPendentes&&(tgSistema==='SEMI'||n===1||Array.from({length:n-1},(_,i)=>i+1).every(k=>tgHomDadosNumero(k).fase==='concluido'));}
+function tgHomPronto(n){return !tgAtualizandoMetas&&!tgMetasPendentes&&(tgSistema==='SEMI'||n===1||Array.from({length:n-1},(_,i)=>i+1).every(k=>{const d=tgHomDadosNumero(k),p=tgHomFicha?.planos?.[k];return d.fase==='concluido'||(d.fase==='ingredientes'&&!d.planoCongelado&&!Object.keys(d.registros||{}).length&&p&&!p.currais.some(x=>Number(x[1])>0));}));}
 async function tgAtualizarMetas(){
  if(tgAtualizandoMetas||tgProdEmCurso||!tgSistema||!navigator.onLine||!document.getElementById('trGuiado')?.classList.contains('active'))return;
  if(tgProdFilaLer().some(x=>x.dia===tgHomDia()&&x.sistema===tgSistema&&x.etapa==='currais'))return;
@@ -5248,7 +5255,7 @@ async function tgAtualizarMetas(){
 }
 
 function tgHomCongelarPlano(n,d){if(!d.planoCongelado){const p=tgHomPlanoDinamico(n);if(!p)return false;d.planoCongelado=JSON.parse(JSON.stringify(p));d.versaoDieta=tgHomFicha?.versaoDieta||null;d.congeladoEm=new Date().toISOString();}return true;}
-function tgHomPlanoValido(n){const p=tgHomDadosNumero(n).planoCongelado||tgHomFicha?.planos?.[n];return !!(p&&p.ingredientes.length&&p.currais.length);}
+function tgHomPlanoValido(n){const d=tgHomDadosNumero(n),p=d.planoCongelado||tgHomFicha?.planos?.[n];return !!(p&&p.ingredientes.length&&(d.planoCongelado||p.currais.some(x=>Number(x[1])>0)));}
 // HOMOLOGAÇÃO LOCAL: nenhuma chamada de gravação ao banco de produção.
 const tgHomExemplo={ingredientes:[],currais:[]}; // NÃO UTILIZAR DADOS FICTÍCIOS
 function tgHomKey(){return 'homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+document.getElementById('tgCarga').value;}
@@ -5260,7 +5267,7 @@ async function tgHomRecuperarCarregamentosBanco(){
  const dia=tgHomDia(),sistema=tgSistema;
  try{
   const q=await supa.from('tratos_carregamentos')
-   .select('id,carga,dieta_versao_id,carregado_kg,tratos_carregamento_ingredientes(insumo_id,previsto_kg,carregado_kg)')
+   .select('id,carga,carregado_kg,tratos_carregamento_ingredientes(insumo_id,carregado_kg)')
    .eq('data_trato',dia).eq('sistema',sistema);
   if(q.error)throw q.error;
   if(dia!==tgHomDia()||sistema!==tgSistema)return;
@@ -5326,28 +5333,7 @@ async function tgHomRecuperarCarregamentosBanco(){
    const plano=tgHomFicha.planos?.[n];
    if(!plano)continue;
    const itens=carga.tratos_carregamento_ingredientes||[];
-   // A carga gravada pertence à sua versão histórica, não à dieta ativa agora.
-    const versaoGravada=String(carga.dieta_versao_id||'');
-    let esperados=plano.ingredientes||[];
-    if(!versaoGravada)throw Error('CARREGAMENTO '+n+' SEM VERSÃO DE DIETA REGISTRADA.');
-    if(versaoGravada!==String(tgHomFicha.versaoDieta)){
-     const historico=await supa.from('nutri_dieta_itens').select('insumo_id').eq('versao_id',versaoGravada);
-     if(historico.error)throw historico.error;
-     const ids=(historico.data||[]).map(i=>String(i.insumo_id));
-     if(!ids.length||new Set(ids).size!==ids.length)throw Error('DIETA HISTÓRICA '+versaoGravada+' INCOMPLETA OU DUPLICADA.');
-     const nomes=await supa.from('nutri_insumos').select('id,nome').in('id',ids);
-     if(nomes.error)throw nomes.error;
-     const mapa=new Map((nomes.data||[]).map(i=>[String(i.id),i.nome]));
-     if(ids.some(id=>!mapa.get(id)))throw Error('INSUMO DA DIETA HISTÓRICA NÃO IDENTIFICADO.');
-     esperados=trOrdenarIngredientes(ids.map(id=>[mapa.get(id),0,id]));
-    }
-    if(dia!==tgHomDia()||sistema!==tgSistema)return;
-    const fichaRecuperada={...plano,ingredientes:esperados.map(x=>{
-     const item=itens.find(i=>String(i.insumo_id)===String(x[2]));
-     if(!item||item.previsto_kg==null||!Number.isFinite(Number(item.previsto_kg))||Number(item.previsto_kg)<0)
-      throw Error('PREVISÃO HISTÓRICA DO CARREGAMENTO '+n+' INVÁLIDA.');
-     return [x[0],Number(item.previsto_kg),x[2]];
-    })};
+   const esperados=plano.ingredientes||[];
    if(itens.length!==esperados.length)throw Error('CARREGAMENTO '+n+' INCOMPLETO OU COM QUANTIDADE DE INGREDIENTES DIFERENTE.');
    const registros={};
    for(let j=0;j<esperados.length;j++){
@@ -5362,8 +5348,8 @@ async function tgHomRecuperarCarregamentosBanco(){
    if(Math.abs(total-Number(carga.carregado_kg))>0.01)throw Error('TOTAL DO CARREGAMENTO '+n+' DIVERGENTE NO BANCO.');
    local.registros=registros;
    local.fase='aguardando_distribuicao';
-   local.planoCongelado=JSON.parse(JSON.stringify(fichaRecuperada));
-    local.versaoDieta=versaoGravada;
+   local.planoCongelado=JSON.parse(JSON.stringify(plano));
+   local.versaoDieta=tgHomFicha.versaoDieta;
    local.recuperadoDoBanco=true;
    tgHomSalvar(local,n);
   }
@@ -5498,8 +5484,10 @@ function tgProdFilaAdicionar(n,d){
   const chave=[dia,sistema,n,etapa].join('|'),tipo=etapa==='ingredientes'?'I':'C';
   if(fila.some(v=>v.chave===chave))continue;
   const lista=plano[etapa]||[];
-  if(!lista.length||lista.some((v,i)=>!Object.prototype.hasOwnProperty.call(d.registros||{},tipo+i)))continue;
-  const itens=lista.map((v,i)=>({nome:v[0],previsto:Number(v[1]),id:v[2]||null,realizado:Number(d.registros[tipo+i]),registrado_em:d.horarios?.[tipo+i]||null,responsavel:d.responsaveis?.[tipo+i]||null}));
+  if(lista.some((v,i)=>tgHomItemPendente(v,i,d,etapa)))continue;
+  // Não transformar um curral dispensado em lançamento físico. Preservar
+  // pesos reais positivos anteriormente confirmados, mesmo em ficha antiga.
+  const itens=lista.flatMap((v,i)=>etapa==='currais'&&!(Number(v[1])>0)&&!(Number(d.registros?.[tipo+i])>0)?[]:[{nome:v[0],previsto:Number(v[1]),id:v[2]||null,realizado:Number(d.registros[tipo+i]),registrado_em:d.horarios?.[tipo+i]||null,responsavel:d.responsaveis?.[tipo+i]||null}]);
   // No 4º trato, um curral cuja meta já foi cumprida pode desaparecer da
   // previsão dinâmica. Registrar 0 explicitamente, em vez de deixar NULL.
   // Incluir somente currais que pertencem à ficha do dia e não à lista atual.
@@ -5511,7 +5499,7 @@ function tgProdFilaAdicionar(n,d){
    }
    for(const [chaveNome,nome] of conhecidos)if(!presentes.has(chaveNome))itens.push({nome,previsto:0,id:null,realizado:0});
   }
-  fila.push({chave,dia,sistema,n,etapa,versao:d.versaoDieta||tgHomFicha?.versaoDieta||null,itens});
+  if(itens.length)fila.push({chave,dia,sistema,n,etapa,versao:d.versaoDieta||tgHomFicha?.versaoDieta||null,itens});
  }
  tgProdFilaGravar(fila);tgHomOfflineStatus();if(navigator.onLine)tgProdSincronizar();
 }
@@ -5648,7 +5636,7 @@ function tgHomResumoSistema(){
  for(const n of cargas){const d=tgHomDadosNumero(n);for(let i=0;i<tgHomLista(n,'ingredientes').length;i++)carregado+=Number(d.registros?.['I'+i]||0);for(let i=0;i<tgHomLista(n,'currais').length;i++)distribuido+=Number(d.registros?.['C'+i]||0);}
  return {carregado,distribuido,diferenca:carregado-distribuido};
 }
-function tgHomSistemaDistribuido(){return !!tgHomFicha&&(tgSistema==='SEMI'?[1]:[1,2,3,4]).filter(n=>tgHomPlanoValido(n)).length>0&&(tgSistema==='SEMI'?[1]:[1,2,3,4]).filter(n=>tgHomPlanoValido(n)).every(n=>{const d=tgHomDadosNumero(n);return d.fase==='concluido'&&tgHomLista(n,'currais').every((x,j)=>Object.prototype.hasOwnProperty.call(d.registros,'C'+j));});}
+function tgHomSistemaDistribuido(){return !!tgHomFicha&&(tgSistema==='SEMI'?[1]:[1,2,3,4]).filter(n=>tgHomPlanoValido(n)).length>0&&(tgSistema==='SEMI'?[1]:[1,2,3,4]).filter(n=>tgHomPlanoValido(n)).every(n=>{const d=tgHomDadosNumero(n);return d.fase==='concluido'&&tgHomDistribuicaoCompleta(tgHomLista(n,'currais'),d);});}
 function tgHomFmt(v){return Math.round(Number(v)||0).toLocaleString('pt-BR',{maximumFractionDigits:0});}
 function tgHomRenderSobra(){
  if(!tgHomSistemaDistribuido())return '';
@@ -5773,7 +5761,7 @@ function tgHomRender(){
  }else{
   const lista=tgHomLista(numero,fase);
   const prefix=fase==='ingredientes'?'I':'C';
-  const i=lista.findIndex((x,j)=>!Object.prototype.hasOwnProperty.call(d.registros,prefix+j));
+  const i=lista.findIndex((x,j)=>tgHomItemPendente(x,j,d,fase));
   const titulo=tgSistema+' — '+(fase==='ingredientes'?'CARREGAMENTO — INGREDIENTES':'DISTRIBUIÇÃO — CURRAIS');
   h='<div class="tg-step-heading"><span class="tg-step-tag">'+(fase==='ingredientes'?'ETAPA 01':'ETAPA 02')+'</span><h3>'+titulo+'</h3></div>';
   if(fase==='ingredientes'){
@@ -5787,11 +5775,14 @@ function tgHomRender(){
 
   if(i>=0&&['ingredientes','currais'].includes(fase)){
    const x=lista[i];
-   h+='<div class="tg-muted">'+(i+1)+' / '+lista.length+'</div><div class="tg-item-destaque"'+(fase==='currais'&&perfilLogado==='TRATADOR'?' style="position:relative;padding-inline:1.6em;overflow-wrap:anywhere"':'')+'>'+tgHomEsc(x[0])+(fase==='currais'&&perfilLogado==='TRATADOR'?tgNotaLeituraVisual(x[0]):'')+'</div><div class="tg-amount" style="text-align:center">'+tgHomFmt(x[1])+' KG</div><label for="tgHomPeso">PESO REALIZADO (KG)</label><input id="tgHomPeso" type="number" inputmode="decimal" min="0" step="1" placeholder="INFORME O PESO" style="width:100%;padding:14px;font-size:22px;border:1px solid #bacac2;border-radius:9px;margin:9px 0">'+(fase==='ingredientes'?'<div class="tg-duplo-contador"><div class="tg-contador-insumo"><div class="tg-contador-titulo">RESTANTE — META DO INSUMO</div><div class="tg-contador-numero"><span id="tgSaldoInsumo">'+tgHomFmt(x[1])+'</span> <small>KG</small></div><div class="tg-contador-detalhe">META DO INSUMO MENOS CARREGADO</div></div>'+tgHomContador(numero,fase)+'</div>':tgHomContador(numero,fase))+'<button type="button" style="width:100%;background:#315d4b;color:white" onclick="tgHomConfirmar()">CONFIRMAR E PRÓXIMO →</button>';
+   const rota=fase==='currais'?lista.map((v,j)=>({v,j})).filter(z=>Number(z.v[1])>0):null;
+   h+='<div class="tg-muted">'+(rota?rota.findIndex(z=>z.j===i)+1:i+1)+' / '+(rota?rota.length:lista.length)+'</div><div class="tg-item-destaque"'+(fase==='currais'&&perfilLogado==='TRATADOR'?' style="position:relative;padding-inline:1.6em;overflow-wrap:anywhere"':'')+'>'+tgHomEsc(x[0])+(fase==='currais'&&perfilLogado==='TRATADOR'?tgNotaLeituraVisual(x[0]):'')+'</div><div class="tg-amount" style="text-align:center">'+tgHomFmt(x[1])+' KG</div><label for="tgHomPeso">PESO REALIZADO (KG)</label><input id="tgHomPeso" type="number" inputmode="decimal" min="0" step="1" placeholder="INFORME O PESO" style="width:100%;padding:14px;font-size:22px;border:1px solid #bacac2;border-radius:9px;margin:9px 0">'+(fase==='ingredientes'?'<div class="tg-duplo-contador"><div class="tg-contador-insumo"><div class="tg-contador-titulo">RESTANTE — META DO INSUMO</div><div class="tg-contador-numero"><span id="tgSaldoInsumo">'+tgHomFmt(x[1])+'</span> <small>KG</small></div><div class="tg-contador-detalhe">META DO INSUMO MENOS CARREGADO</div></div>'+tgHomContador(numero,fase)+'</div>':tgHomContador(numero,fase))+'<button type="button" style="width:100%;background:#315d4b;color:white" onclick="tgHomConfirmar()">CONFIRMAR E PRÓXIMO →</button>';
    if(fase==='currais'&&i>0)h+='<button type="button" style="display:block;width:100%;margin-top:12px;background:#fff;color:#9a342a;border:1px solid #cda49f;border-radius:9px;padding:12px;font-weight:700" onclick="tgHomDescartarDistribuicaoTeste()">DESCARTAR DISTRIBUIÇÕES DE TESTE NÃO FINALIZADAS</button>';
  
   }else if(fase==='ingredientes'){
    h+='<button type="button" onclick="tgHomFinalizarCarga()">FINALIZAR CARREGAMENTO</button>';
+  }else if(fase==='currais'){
+   h+='<p>NENHUMA LOCALIDADE COM PREVISÃO POSITIVA PENDENTE.</p><button type="button" onclick="tgHomFinalizarRotaSemPendencia()">FINALIZAR DISTRIBUIÇÃO</button>';
   }else if(fase==='concluido'){
    h+='<p style="color:#176b36;font-weight:bold">DISTRIBUIÇÃO CONCLUÍDA ✓</p><button type="button" onclick="tgHomMostrarCargas()">VER CARREGAMENTOS CONCLUÍDOS</button>';
   }else{h+='<p>SELECIONE O CARREGAMENTO OU TRATO PARA CONTINUAR.</p>';}
@@ -5812,6 +5803,16 @@ function tgHomRender(){
  const peso=el.querySelector('#tgHomPeso');if(peso){const label=el.querySelector('label[for="tgHomPeso"]');const grid=document.createElement('div');grid.style.cssText='display:grid;grid-template-columns:1fr 105px;gap:10px;align-items:end';label.before(grid);const a=document.createElement('div');grid.append(a);a.append(label,peso);const b=document.createElement('div');b.innerHTML='<label for="tgNotaSemi" style="font-size:13px;font-weight:800">NOTA *</label><select id="tgNotaSemi" required style="width:100%;height:58px;margin:8px 0;font-size:24px"><option value="">—</option>'+[-3,-2,-1,0,1,2,3].map(n=>'<option value="'+n+'">'+(n>0?'+':'')+n+'</option>').join('')+'</select>';grid.append(b);}
  }
 
+}
+function tgHomFinalizarRotaSemPendencia(){
+ const n=Number(tgHomDistribuicaoSelecionada?.split('|')[1]);
+ if(tgHomModo!=='distribuicao'||tgHomDistribuicaoSelecionada!==tgSistema+'|'+n)return;
+ const d=tgHomDadosNumero(n);
+ if(d.fase!=='currais'||!d.planoCongelado||!tgHomDistribuicaoCompleta(tgHomLista(n,'currais'),d))return;
+ if(!d.planoCongelado.ingredientes.length||d.planoCongelado.ingredientes.some((x,j)=>tgHomItemPendente(x,j,d,'ingredientes')))return;
+ d.fase='concluido';tgHomSalvar(d,n);tgMetasPendentes=true;tgProdFilaAdicionar(n,d);
+ tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');tgHomRender();
+ if(navigator.onLine){void tgProdSincronizar();if(!tgProdFilaLer().length)void tgAtualizarMetas();}
 }
 function tgHomRenderDistribuicao(n){tgHomRender();}
 async function tgHomVoltarCarregamento(){tgHomModo='carregamento';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');tgHomRender();if(navigator.onLine)await tgAtualizarMetas();}
@@ -5863,10 +5864,10 @@ function tgProgressoConfPublicar(n,d,etapa){
  try{
   const lista=d.planoCongelado?.[etapa]||[];if(!lista.length)return;
   const prefix=etapa==='ingredientes'?'I':'C',dia=tgHomDia();
-  const items=lista.map((v,i)=>({chave:etapa==='ingredientes'?String(v[2]||''):tgOrdemChave(v[0]),feito:Object.prototype.hasOwnProperty.call(d.registros||{},prefix+i)&&Number.isFinite(Number(d.registros[prefix+i]))&&d.registros[prefix+i]!==null&&d.registros[prefix+i]!==''&&Number(d.registros[prefix+i])>=0}));
-  if(items.some(x=>!x.chave)||new Set(items.map(x=>x.chave)).size!==items.length)return;
+  const items=lista.map((v,i)=>({i,chave:etapa==='ingredientes'?String(v[2]||''):tgOrdemChave(v[0]),feito:Object.prototype.hasOwnProperty.call(d.registros||{},prefix+i)&&Number.isFinite(Number(d.registros[prefix+i]))&&d.registros[prefix+i]!==null&&d.registros[prefix+i]!==''&&Number(d.registros[prefix+i])>=0})).filter(x=>etapa!=='currais'||Number(lista[x.i][1])>0||x.feito&&Number(d.registros[prefix+x.i])>0);
+  if(!items.length||items.some(x=>!x.chave)||new Set(items.map(x=>x.chave)).size!==items.length)return;
   const chave=[dia,tgSistema,n,etapa].join('|'),fila=tgProgressoConfLer();
-  const detalhes=items.flatMap((x,i)=>x.feito?[{chave:x.chave,nome:String(lista[i][0]),previsto:Number(lista[i][1]),peso:Number(d.registros[prefix+i]),horario:d.horarios?.[prefix+i]||null,tratador:d.responsaveis?.[prefix+i]?.nome||null}]:[]);
+  const detalhes=items.flatMap(x=>{const i=x.i;return x.feito?[{chave:x.chave,nome:String(lista[i][0]),previsto:Number(lista[i][1]),peso:Number(d.registros[prefix+i]),horario:d.horarios?.[prefix+i]||null,tratador:d.responsaveis?.[prefix+i]?.nome||null}]:[];});
   if(tgSistema==='CONFINAMENTO')delete fila[[dia,n,etapa].join('|')];
   const id='__PROGRESSO_CONF_V1__'+Date.now()+'_'+Math.random().toString(36).slice(2,12);
   fila[chave]={data_leitura:dia,sistema:'CONTROLE',localizacao:id,realizado_kg:0,previsao_automatica_kg:0,previsao_ajustada_kg:1,motivo:'PROGRESSO_CONF_V1:'+JSON.stringify({dia,sistema:tgSistema,trato:Number(n),etapa,previstos:items.map(x=>x.chave),feitos:items.filter(x=>x.feito).map(x=>x.chave),detalhes})};
@@ -5900,7 +5901,7 @@ async function tgHomConfirmar(){
  if(!tgHomPlanoValido(n)||!['ingredientes','currais'].includes(fase))return;
  if(fase==='ingredientes'&&!tgHomPronto(n)&&!d.planoCongelado){tgHomRender();return;}
  if(fase==='currais'&&(tgHomModo!=='distribuicao'||tgHomDistribuicaoSelecionada!==tgSistema+'|'+n))return;
- const i=lista.findIndex((x,j)=>!Object.prototype.hasOwnProperty.call(d.registros,prefix+j));if(i<0)return;
+ const i=lista.findIndex((x,j)=>tgHomItemPendente(x,j,d,fase));if(i<0)return;
  const campo=document.getElementById('tgHomPeso'),txt=campo?.value?.trim();const peso=Number(txt);
  if(!txt||!Number.isFinite(peso)||peso<0||!Number.isInteger(peso)){tgNotaAviso('INFORME UM PESO INTEIRO EM KG.','tgHomPeso');return;}
  const atual=tgHomDadosNumero(n);if(Object.prototype.hasOwnProperty.call(atual.registros,prefix+i)){tgHomRender();return;}
@@ -5917,7 +5918,7 @@ async function tgHomConfirmar(){
  atual.registros[prefix+i]=peso;
  atual.horarios=atual.horarios||{};atual.horarios[prefix+i]=new Date().toISOString();
  if(fase==='ingredientes'&&tgHomLista(n,'ingredientes').length&&tgHomLista(n,'ingredientes').every((x,j)=>Object.prototype.hasOwnProperty.call(atual.registros,'I'+j)))atual.fase='aguardando_distribuicao';
- if(fase==='currais'&&tgHomLista(n,'currais').length&&tgHomLista(n,'currais').every((x,j)=>Object.prototype.hasOwnProperty.call(atual.registros,'C'+j)))atual.fase='concluido';
+ if(fase==='currais'&&tgHomDistribuicaoCompleta(tgHomLista(n,'currais'),atual))atual.fase='concluido';
  try{localStorage.setItem('homologacao_tratos_ficha_v1_'+tgHomDia()+'_'+tgSistema+'_'+n,JSON.stringify(atual));tgProdRecuperarNotas();}catch(e){tgNotaAviso('NÃO FOI POSSÍVEL SALVAR LOCALMENTE: '+(e.message||e));return;}tgProgressoConfPublicar(n,atual,fase);if(atual.fase==='concluido')tgMetasPendentes=true;if(['aguardando_distribuicao','concluido'].includes(atual.fase))tgProdFilaAdicionar(n,atual);tgHomLog(fase==='ingredientes'?'INGREDIENTE_CONFIRMADO':'CURRAL_DISTRIBUIDO',{carregamento:n,item:lista[i]?.[0],peso_kg:peso,etapa:atual.fase});if(atual.fase==='concluido'){tgMetasPendentes=true;tgHomAtualizarOpcoes('');tgHomOfflineStatus();}if(atual.fase==='aguardando_distribuicao'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');}else if(atual.fase==='concluido'){tgHomModo='distribuicao';tgHomDistribuicaoSelecionada='';}tgHomRender();if(navigator.onLine)void tgProdSincronizar();
 }
 function tgHomBotaoReiniciar(){return '<button type="button" style="display:block;width:100%;margin-top:18px;background:#fff;color:#9a342a;border:1px solid #cda49f;border-radius:9px;padding:12px;font-weight:700" onclick="tgHomReiniciarTesteSistema()">LIBERAR CARREGAMENTOS PARA NOVO TESTE</button>';}

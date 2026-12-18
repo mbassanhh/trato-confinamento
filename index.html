@@ -20,7 +20,7 @@
 .side .brand{flex:0 0 auto}
 .nav{flex:1 1 auto;overflow-y:auto;min-height:0;padding-right:4px;margin-top:14px}
 .nav::-webkit-scrollbar{width:6px}.nav::-webkit-scrollbar-thumb{background:#53616a;border-radius:6px}
-.nav-group{margin:14px 0 5px;padding:0 12px;color:#81909a;font-size:9px;font-weight:800;letter-spacing:.14em;text-transform:uppercase}
+.nav-group{margin:14px 0 5px;padding:0 12px;color:#d9985f;font-size:9px;font-weight:800;letter-spacing:.14em;text-transform:uppercase}
 .nav-group:first-child{margin-top:2px}
 .side #btnSair{flex:0 0 auto;margin-top:10px!important}
 @media(max-width:760px){.side{height:auto;max-height:none;overflow:visible}.nav{overflow-x:auto;overflow-y:hidden;display:flex;align-items:center;margin-top:12px;padding-bottom:5px}.nav-group{display:none}.side #btnSair{margin-top:10px!important}}
@@ -1946,8 +1946,14 @@ body{background:#f4f8f7}
 #horMobile #horMStatus{background:#edf3ff!important;color:#29467d!important;border-left:6px solid #5077c5!important;border-radius:10px!important;padding:15px 17px!important;font-weight:700!important;margin-top:0!important}
 @media(max-width:650px){#horMobile{padding:10px!important}#horMobile>.hor-panel{padding:16px!important;border-radius:18px!important}#horMobile .hor-head{padding:18px!important}#horMobile .hor-grid{grid-template-columns:1fr!important;gap:12px!important}#horMobile .hor-head h2{font-size:26px!important}}
 </style>
+<style id="marca-fazenda-cobre">
+img[alt="Marca Fazenda Nova Esperança"]{filter:url(#fazendaLogoCobre)!important}
+</style>
 </head>
 <body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute;pointer-events:none;overflow:hidden">
+  <defs><filter id="fazendaLogoCobre" color-interpolation-filters="sRGB"><feFlood flood-color="#d9985f" result="cobre"/><feComposite in="cobre" in2="SourceAlpha" operator="in"/></filter></defs>
+</svg>
 <div id="supaLogin" style="position:fixed;inset:0;background:#f3f6f8;z-index:99999;display:flex;align-items:center;justify-content:center;padding:18px">
 <div style="width:min(430px,100%);background:white;border:1px solid #dce2e6;border-radius:14px;padding:24px;box-shadow:0 12px 35px #0002">
 <h2 style="margin-top:0">GESTÃO DO CONFINAMENTO</h2><p>FAZENDA NOVA ESPERANÇA</p>
@@ -1975,17 +1981,18 @@ body{background:#f4f8f7}
 <button onclick="showPage('saidas',this);carregarSaidasAtivas()">SAÍDAS E MOVIMENTAÇÕES</button>
 <button class="admin-only" onclick="showPage('leiloes',this);carregarLeiloes()">LEILÃO / LOTES</button>
 <button class="admin-only" onclick="showPage('custoLoteVenda',this);clvAbrir()">CUSTO DO LOTE P/ VENDA</button>
-<button onclick="showPage('mortes',this);renderMortes()">MORTE</button>
 <div class="nav-group">RESULTADOS E VISÕES</div>
 <button onclick="showPage('abate',this)">ABATES / RESULTADOS</button>
 <button onclick="showPage('visaoAbate',this);visaoAbateAbrir()">VISÃO DO ABATE</button>
 <button onclick="showPage('parcial',this)">PARCIAL POR BAIA</button>
 <button onclick="showPage('arrobaProduzida',this)">ARROBA PRODUZIDA</button>
 <button onclick="showPage('financeiro',this);atualizarFinanceiro()">VISÃO FINANCEIRA</button>
-<div class="nav-group">TRATOS E INSUMOS</div>
+<div class="nav-group">SANIDADE</div>
 <button onclick="showPage('tratamentos',this);renderTratamentos()">TRATAMENTO / MEDICAÇÃO</button>
 <button class="admin-only" onclick="farmaciaAbrir(this)">CONTROLE DE FARMÁCIA</button>
 <button class="admin-only" onclick="farmaciaCotacaoAbrir(this)">COTAÇÃO DE MEDICAMENTOS</button>
+<button onclick="showPage('mortes',this);renderMortes()">MORTE</button>
+<div class="nav-group">TRATOS E INSUMOS</div>
 <button class="admin-only" onclick="showPage('dietasMs',this);carregarDietasMS();carregarEstoqueInsumos();nutriDashboardReal();carregarControleSilos()">DIETAS / MS / ESTOQUE INSUMOS</button>
 <button class="admin-only" onclick="showPage('diariasConferencia',this);diariasConferir();consumoHistoricoRender();diariasHistorico();zooCarregar()">DIÁRIAS / CNS MN / CNS %MS</button>
 <button class="admin-only" onclick="showPage('tratosCadastro',this);tratosRender().then(()=>trCargaRender())">TRATOS REALIZADOS</button>
@@ -2006,6 +2013,7 @@ body{background:#f4f8f7}
 <button id="menuTratadores" onclick="showPage('cadTratadores',this);rtCadastro()" style="display:none">CADASTRO DE TRATADORES</button>
 <button id="menuAuditoriaInterna" class="admin-only" style="font-size:11px;font-weight:400;opacity:.72;padding:7px 12px;letter-spacing:0" onclick="showPage('auditoriaInterna',this);auditoriaCarregar()">LOG DE AUDITORIA</button>
 <button id="menuUsuariosPermissoes" class="admin-only" style="display:none;font-size:11px;font-weight:400;opacity:.72;padding:7px 12px;letter-spacing:0" onclick="showPage('usuariosPermissoes',this);usuariosCarregar()">USUÁRIOS E PERMISSÕES</button>
+<button id="cpMenu" onclick="cpAbrir(this)" style="display:none">CONTAS A PAGAR</button>
 </div>
   <button id="btnSair" class="btn" type="button" style="width:100%;margin-top:18px;background:transparent;color:#fff;border-color:#53616a">SAIR</button>
 </aside>
@@ -2687,6 +2695,32 @@ body{background:#f4f8f7}
 <div class="field" style="max-width:300px"><label>PERFIL</label><select id="usuariosPerfilPreview" onchange="usuariosMostrarMatriz()"><option value="ADMIN">ADMINISTRADOR</option><option value="PROPRIETARIO">PROPRIETÁRIO</option><option value="TRATADOR">TRATADOR</option><option value="PERSONALIZADO">PERSONALIZADO</option></select></div>
 <div id="usuariosPersonalizadoPainel" style="display:none;margin:12px 0"><label for="usuariosPersonalizadoSelecionar">USUÁRIO PERSONALIZADO</label><select id="usuariosPersonalizadoSelecionar" onchange="usuariosMostrarMatriz()" style="max-width:350px"></select></div><div id="usuariosMatriz" class="table-responsive" style="margin-top:16px"></div><div id="usuariosMatrizMsg" role="status" style="font-size:12px;margin-top:8px"></div>
 </div></section>
+<style>
+#cpMenu:not([data-cp-owner="sim"]){display:none!important}#cpMenu[data-cp-owner="sim"],#cpMenu[data-cp-owner="sim"].active,#cpMenu[data-cp-owner="sim"]:hover{background:transparent!important;color:#d9985f!important;border:1px solid transparent!important;box-shadow:none!important;font-weight:700!important;margin-top:10px!important;border-radius:7px!important}#privTest{position:relative;min-width:0;padding:10px;color:#20262d;font:13px Arial,sans-serif}#privTest[hidden]{display:none!important}#privTest [hidden]{display:none!important}#privTest *{box-sizing:border-box}#privTest .cpwrap{max-width:1500px;margin:auto}#privTest .cphead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}#privTest h1{margin:5px 0;font-size:25px}#privTest h2{font-size:16px;margin:0 0 12px}#privTest .cpnote{font-size:12px;color:#68727d;line-height:1.5}#privTest .cptabs,#privTest .cpfilters,#privTest .cpactions{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin:14px 0}#privTest button{font:600 12px Arial;padding:9px 12px;border:1px solid #d4ded8;background:white;border-radius:7px;cursor:pointer;color:#315d4b}#privTest button.on,#privTest button.primary{background:#315d4b;color:white;border-color:#315d4b}#privTest input,#privTest select,#privTest textarea{width:100%;border:1px solid #ccd3d8;border-radius:6px;background:white;padding:8px;color:#20262d;font:13px Arial}#privTest label{display:block;font-size:10px;font-weight:700;color:#68727d;margin-bottom:4px}#privTest .cpfield{flex:1 1 135px;min-width:125px}#privTest .cppanel{border:1px solid #dfe4e8;background:#fff;border-radius:10px;padding:16px;margin-top:12px;box-shadow:0 4px 14px #1820270a}#privTest .cpkpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:9px;margin:12px 0}#privTest .cpkpi{border:1px solid #dfe4e8;border-radius:9px;background:white;padding:14px}#privTest .cpkpi small{display:block;color:#68727d;font-size:11px;margin-bottom:6px}#privTest .cpkpi strong{font-size:20px;font-variant-numeric:tabular-nums}#privTest .cpgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}#privTest .cpscroll{overflow:auto;max-height:62vh;border:1px solid #dfe4e8;border-radius:7px}#privTest table{width:100%;min-width:900px;font-size:11px;border-collapse:collapse}#privTest th,#privTest td{padding:8px 7px;border-bottom:1px solid #e5e9e7;white-space:normal;text-align:left;vertical-align:middle}#privTest th{position:sticky;top:0;z-index:1;background:#eff3f0;font-size:10px}#privTest td.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}#privTest .green{color:#187043}#privTest .red{color:#a33a3a}#privTest .amber{color:#94621e}#privTest .cpmini{padding:5px 7px;font-size:10px}#privTest dialog{border:1px solid #ccd3d8;border-radius:12px;padding:20px;width:min(840px,95vw);max-height:90vh;overflow:auto;color:#20262d;background:#fff}#privTest dialog::backdrop{background:#18202780}#privTest .cpright{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;margin-top:15px}#privTest .cpwarn{padding:10px 12px;border:1px solid #ead7b2;background:#fffbf2;border-radius:7px;color:#77551d;font-size:12px;margin:12px 0}#privTest .cplinklist{max-height:230px;overflow:auto;border:1px solid #dfe4e8;padding:8px}#privTest .cplinklist label{display:flex;align-items:center;gap:7px;padding:6px;color:#20262d;font-weight:400}#privTest .cplinklist input{width:auto}#privTest .cpfoot{display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:8px}#privTest .cpfoot button{padding:6px 10px}@media(max-width:760px){#privTest{padding:12px}#privTest h1{font-size:20px}}@media print{#privTest .cptabs,#privTest .cpfilters,#privTest .cpactions,#privTest .cpfoot,#privTest button,#privTest .cpwarn{display:none!important}#privTest .cpscroll{max-height:none;overflow:visible}#privTest table{min-width:0;font-size:9px}}
+#privTest #cpfSchedule{margin-top:16px;border:1px solid #dce6df;border-radius:8px;padding:12px;background:#f7faf8}#privTest #cpfSchedule h3{font-size:13px;margin:0;color:#315d4b}#privTest #cpfSchedule .cpfTable{min-width:0;width:100%;table-layout:fixed}#privTest #cpfSchedule .cpfTable th:first-child{width:15%}#privTest #cpfSchedule .cpfTable td{vertical-align:middle}#privTest #cpfSchedule .cpfTable input{width:100%;min-width:0;padding:6px}#privTest #cpfSchedule .cpscroll{max-height:290px}#privTest .cpfSummary{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:12px;margin-top:10px}#privTest button:disabled{opacity:.55;cursor:not-allowed}
+/* CONTROLE PARTICULAR: limites de largura e filtros adaptáveis à área disponível. */
+#cpPrivado,#privTest,#privTest .cpwrap,#privTest .cppanel,#privTest #cpbody,#privTest #cpfilters,#privTest .cpkpis{min-width:0;max-width:100%;box-sizing:border-box}
+#privTest .cpwrap{width:100%;max-width:1500px}
+#privTest #cpfilters{display:flex;flex-flow:row wrap;align-items:flex-end;gap:10px;width:100%;max-width:100%}
+#privTest #cpfilters>.cpfield{flex:1 1 170px;min-width:0;max-width:100%}
+#privTest #cpfilters>.cpfield:has(.cpmonthnav){flex:1 1 335px;min-width:min(100%,320px)}
+#privTest #cpfilters input,#privTest #cpfilters select{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+#privTest #cpfilters .cpmonthnav{display:flex;flex-flow:row wrap;align-items:center;gap:4px;width:100%;min-width:0;max-width:100%}
+#privTest #cpfilters .cpmonthnav input{flex:1 1 150px;width:auto;min-width:0;max-width:100%}
+#privTest #cpfilters .cpmonthnav button{flex:0 0 auto;white-space:nowrap}
+#privTest .cpkpis{grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr))}
+#privTest .cpkpi{min-width:0}
+#privTest .cpkpi strong{font-size:clamp(17px,1.4vw,20px);overflow-wrap:anywhere}
+#privTest .cpscroll{width:100%;max-width:100%;min-width:0;overflow-x:auto}
+#privTest button.cpReviewKpi{text-align:left;padding:14px;border:1px solid #dfe4e8;color:#68727d;font-weight:400}
+#privTest button.cpReviewKpi:hover{border-color:#94621e;background:#fffaf2}
+#privTest .cpBovine{padding:13px;margin:12px 0;border:1px solid #d8e4dc;background:#f6f9f7;border-radius:8px}
+#privTest .cpBovine h3{margin:0 0 10px;font-size:13px;color:#315d4b}
+#privTest .cpBovine .cpgrid{margin:10px 0}
+#privTest .cpBovine .cpfield{min-width:0}
+#privTest .cpBovine .cpfield input,#privTest .cpBovine .cpfield select{min-width:0;max-width:100%}
+</style>
+<section id="cpPrivado" class="page"><div id="cpLoadMsg" class="panel" hidden></div><div id="privTest" hidden><div class="cpwrap"><div class="cphead"><div><div class="cpnote">FAZENDA NOVA ESPERANÇA · HOMOLOGAÇÃO PARTICULAR</div><h1>🔒 CONTROLE PARTICULAR</h1><div class="cpnote">Lançamento único · Contas a pagar · DARROS · MATEUS · Controle IR</div></div><div class="cpactions"><button id="cpbackup">EXPORTAR BACKUP</button><button id="cpreload">ATUALIZAR</button><button onclick="window.print()">IMPRIMIR</button></div></div><div class="cpwarn" id="cpstatusmsg">AMBIENTE DE TESTE · dados protegidos pelo seu login. Nenhum lançamento altera os módulos operacionais.</div><div class="cptabs" id="cptabs"></div><div class="cpfilters" id="cpfilters"></div><div id="cpkpis" class="cpkpis"></div><div class="cppanel"><div class="cphead"><h2 id="cptitle"></h2><div class="cpactions" id="cpactions"></div></div><div id="cpbody"></div><div id="cpfoot" class="cpfoot"></div></div><div id="cppending"></div></div><dialog id="cpdialog"><div id="cpdialogbody"></div></dialog></div></section>
 </main>
 </div>
 <script>window.__mediaHistoricaReferenciaFinanceiro={"CONFINAMENTO|PASTO A1":{"media":7.565717097677758,"dias":31,"origem":"A1","ate":"2026-10-25"},"CONFINAMENTO|PASTO A2":{"media":4.628376482821133,"dias":37,"origem":"A2","ate":"2026-10-25"},"CONFINAMENTO|PASTO B2":{"media":9.27203782104596,"dias":38,"origem":"B2","ate":"2026-10-25"},"CONFINAMENTO|PASTO B1":{"media":4.6512017849656315,"dias":32,"origem":"B1","ate":"2026-10-25"},"CONFINAMENTO|BARRACAO":{"media":8.81676886524059,"dias":87,"origem":"BARRACÃO","ate":"2026-10-25"},"CONFINAMENTO|SEDE PIQUETE":{"media":6.653407913689442,"dias":83,"origem":"SEDE PIQUETE","ate":"2026-10-25"},"CONFINAMENTO|PIQUETEAMENTO ASFALTO":{"media":10.3690451384356,"dias":87,"origem":"PIQUETEAMENTO ASFALTO","ate":"2026-10-25"},"CONFINAMENTO|PIQUETEAMENTO BAIXO":{"media":8.838108730813012,"dias":60,"origem":"PIQUETEAMENTO BAIXO","ate":"2026-10-25"},"CONFINAMENTO|MOMBACA":{"media":4.13310371555908,"dias":30,"origem":"MOMBAÇA","ate":"2026-10-25"},"SEMI|BELA VISTA":{"media":3.6935557677695665,"dias":61,"origem":"BELA VISTA","ate":"2026-09-29"},"SEMI|BELA VISTA ACUDE":{"media":3.484204323008445,"dias":50,"origem":"BELA VISTA AÇUDE","ate":"2026-09-18"},"SEMI|SAO GUILHERME ACIMA":{"media":6.842977118056396,"dias":3,"origem":"SÃO GUILHERME ACIMA","ate":"2026-10-19"},"SEMI|SAO GUILHERME BAIXO":{"media":5.270511876295234,"dias":3,"origem":"SÃO GUILHERME BAIXO","ate":"2026-10-19"},"SEMI|BELEI BAIXO":{"media":9.69172646257247,"dias":173,"origem":"BELEI BAIXO","ate":"2026-10-25"},"SEMI|BELEI ALTO":{"media":7.154184171963319,"dias":187,"origem":"BELEI ALTO","ate":"2026-10-25"},"SEMI|CASINHA":{"media":8.171037499608222,"dias":10,"origem":"CASINHA","ate":"2026-10-25"},"SEMI|DIRCE":{"media":5.643168871806349,"dias":10,"origem":"DIRCE","ate":"2026-10-25"},"SEMI|ABAIXO CASINHA":{"media":0,"dias":0,"origem":"ABAIXO CASINHA","ate":"2026-11-16","inicioCiclo":"2026-11-17"},"SEMI|AROEIRA ALTO":{"media":6.521019931985134,"dias":10,"origem":"AROREIRA ALTO","ate":"2026-10-25"},"SEMI|AROEIRA MANGUEIRA":{"media":0.0,"dias":10,"origem":"AROEIRA MANGUEIRA","ate":"2026-10-25"},"SEMI|ACUDE":{"media":0.22160919540229881,"dias":81,"origem":"AÇUDE","ate":"2026-10-25"},"CONFINAMENTO|BAIA B1":{"media":11.651434474112733,"dias":26,"origem":"CONF B01","ate":"2026-10-25"},"CONFINAMENTO|BAIA B2":{"media":13.199688584888364,"dias":87,"origem":"CONF B02","ate":"2026-10-25"},"CONFINAMENTO|BAIA A5":{"media":11.64371088397851,"dias":8,"origem":"CONF A05","ate":"2026-10-13"},"CONFINAMENTO|BAIA B3":{"media":12.66730789964177,"dias":75,"origem":"CONF B03","ate":"2026-10-25"},"CONFINAMENTO|BAIA B4":{"media":13.22455186093401,"dias":162,"origem":"CONF B04","ate":"2026-10-25"},"CONFINAMENTO|BAIA B5":{"media":12.332874865010924,"dias":82,"origem":"CONF B05","ate":"2026-10-25"},"CONFINAMENTO|BAIA A1":{"media":11.971471901269478,"dias":143,"origem":"CONF A01","ate":"2026-10-25"},"CONFINAMENTO|BAIA A2":{"media":11.182705339700155,"dias":26,"origem":"CONF A02","ate":"2026-10-25"},"CONFINAMENTO|BAIA A3":{"media":13.038954871377396,"dias":12,"origem":"CONF A03","ate":"2026-10-25"},"CONFINAMENTO|BAIA A4":{"media":11.258737136553316,"dias":75,"origem":"CONF A04","ate":"2026-10-13"},"CONFINAMENTO|VINHACA":{"media":8.889791697263245,"dias":29,"origem":"VINHAÇA","ate":"2026-10-25"},"CONFINAMENTO|CASINHA CARLINHOS":{"media":4.048365873502618,"dias":18,"origem":"CASINHA CARLINHO","ate":"2026-10-19"},"SEMI|PASTO A1":{"media":7.565717097677758,"dias":31,"origem":"A1","ate":"2026-10-25"},"SEMI|PASTO A2":{"media":4.628376482821133,"dias":37,"origem":"A2","ate":"2026-10-25"},"SEMI|PASTO B1":{"media":4.6512017849656315,"dias":32,"origem":"B1","ate":"2026-10-25"},"SEMI|PASTO B2":{"media":9.27203782104596,"dias":38,"origem":"B2","ate":"2026-10-25"}};</script>
@@ -6010,6 +6044,7 @@ async function entrarNoSistema(){
  document.getElementById('supaLogin').style.display='none';
  try{
    const p=await aplicarAcesso();
+   if(typeof window.cpPrivAtualizarAcesso==="function")await window.cpPrivAtualizarAcesso();
    document.getElementById('menuTratadores').style.display=p.perfil==='ADMIN'?'block':'none';
    if(p.perfil==='TRATADOR')rtSelecionar();
    if(typeof window.carregarGraficoFinanceiroOficial==='function')window.carregarGraficoFinanceiroOficial();
@@ -11154,5 +11189,451 @@ function reCriarPDF(d){
 function reBaixarPDF(){if(document.getElementById('rePDF').disabled)return;try{const el=document.getElementById('reConteudo'),l=reLotes.find(x=>x.id===document.getElementById('reLote').value);if(!l||!el.querySelector('tbody tr'))throw Error('Selecione uma entrada válida.');const d={sub:[l.localizacao,l.origem_compra].filter(Boolean).join(' | '),meta:[...el.querySelectorAll('.re-meta')].map(x=>x.innerText),kpis:[...el.querySelectorAll('.re-kpi')].map(x=>[x.querySelector('span').innerText,x.querySelector('b').innerText]),rows:[...el.querySelectorAll('tbody tr')].map(x=>[...x.cells].map(c=>c.innerText)),total:[...el.querySelectorAll('tfoot th')].map(x=>x.innerText),note:el.querySelector('.re-note')?.innerText||''};const url=URL.createObjectURL(new Blob([reCriarPDF(d)],{type:'application/pdf'}));const a=document.createElement('a');a.href=url;a.download='RELATORIO_ENTRADA_'+String(l.localizacao||'LOTE').replace(/[^\w-]+/g,'_')+'_'+l.data_entrada+'.pdf';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);}catch(e){alert('ERRO AO GERAR PDF: '+e.message);}}
 
 function reImprimir(){if(document.getElementById('rePDF').disabled)return;const w=window.open('','_blank');if(!w){alert('LIBERE A JANELA DE IMPRESSÃO.');return;}const css=document.getElementById('rel-entrada-estilo').textContent;w.document.write('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>RELATÓRIO DE ENTRADA</title><style>@page{size:A4 portrait;margin:12mm}body{font-family:Arial,sans-serif}'+css+'#reConteudo .re-grid{grid-template-columns:repeat(4,1fr)}#reConteudo .re-kpi{padding:8px}#reConteudo .re-kpi b{font-size:15px}#reConteudo table{border-collapse:collapse}#reConteudo th,#reConteudo td{border-bottom:1px solid #dce5df;padding:5px 8px}thead{display:table-header-group}tr,.re-kpi{break-inside:avoid}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}</style></head><body><div id="reConteudo">'+document.getElementById('reConteudo').innerHTML+'</div></body></html>');w.document.close();w.focus();setTimeout(()=>w.print(),300);}
+</script>
+
+<script id="cpPrivateModule">
+(()=>{'use strict';
+const OWNER='73a3a25e-f672-42f3-9f49-4b35c63220d9', TABLE='contas_pagar_homologacao';
+const $=id=>document.getElementById('privTest').querySelector('#'+CSS.escape(id));
+let db=null, revision=null, committed=null, busy=false, loadToken=0;
+const copy=x=>JSON.parse(JSON.stringify(x));
+const validState=x=>x&&x.version===1&&Array.isArray(x.accounts)&&Array.isArray(x.notes)&&Array.isArray(x.pending);
+const cents=v=>{const s=String(v??'').trim().replace(/^R\$\s*/i,'').replace(/,/g,'');return /^-?\d+(\.\d+)?$/.test(s)?Math.round(Number(s)*100):null;};
+function iso(v){const s=String(v??'').trim();if(/^\d{4}-\d{2}-\d{2}$/.test(s))return s;const p=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);if(!p)return '';const y=+p[3]<100?2000+(+p[3]):+p[3],m=+p[1],d=+p[2],t=new Date(Date.UTC(y,m-1,d));return t.getUTCMonth()===m-1&&t.getUTCDate()===d?t.toISOString().slice(0,10):'';}
+function convert(rows){
+ const accounts=[],notes=[],pending=[],byLine=new Map(),mapped=new Set();
+ function make(r,excluded=false){
+   let c=r.campos||[],value=cents(c[4]),p=String(c[6]??'').trim(),pNorm=p.toUpperCase(),paid=pNorm==='SIM'||pNorm==='PAGO'?value:pNorm==='NÃO'||pNorm==='NAO'?0:cents(p);
+   if(value==null||paid!=null&&(paid<0||paid>value))paid=null;
+   return {id:(excluded?'D-':'P-')+r.linha_extracao,supplier:String(c[0]||''),ref:String(c[1]||''),desc:String(c[2]||''),due:iso(c[3]),value,posted:String(c[5]||'').toUpperCase(),paid,payment:iso(c[7]),scope:r.controle==='DARROS'||r.controle==='MATEUS'?r.controle:'',note:[paid===null&&p?'Pagamento original: '+p:'',r.status_conciliacao||'',!iso(c[3])?'Vencimento a confirmar':'',value===null?'Valor original ausente':''].filter(Boolean).join(' | '),review:paid===null||value==null||!iso(c[3])||(paid>0&&!iso(c[7])),source:[{aba:r.aba,linha:r.linha_extracao,campos:c}],excluded,nf:'',costCenter:''};
+ }
+ for(const r of rows.filter(x=>x.aba==='Planilha1'&&x.campos?.[0]&&x.campos[0]!=='FORNECEDOR')){const a=make(r);accounts.push(a);byLine.set(r.linha_extracao,a);}
+ for(const r of rows.filter(x=>['DARROS','MATEUS'].includes(x.aba)&&x.status_conciliacao==='VINCULADO A BASE PRINCIPAL')){
+   const matches=(r.linhas_financeiras||[]).map(i=>byLine.get(i)).filter(Boolean),c=r.campos;
+   // Uma parcela repetida na aba especial, com vencimento diferente, não pode criar uma dívida nova.
+   const a=matches.find(a=>!mapped.has(a.id)||a.due===iso(c[3]));
+   if(!a){let extra=make(r,true);extra.scope=r.aba;extra.review=true;extra.note+=' | Registro da aba especial com vínculo duplicado; fora do total principal.';accounts.push(extra);continue;}
+   mapped.add(a.id);a.scope=r.aba;a.source.push({aba:r.aba,linha:r.linha_extracao,campos:c});const special=make(r);
+   if(a.due!==special.due||a.paid!==special.paid||a.payment!==special.payment||a.value!==special.value){a.review=true;a.note+=(a.note?' | ':'')+'Divergência com aba '+r.aba+'; mantido lançamento principal.';}
+ }
+ for(const r of rows.filter(x=>x.aba==='ICMS'&&x.controle==='IR')){
+   const c=r.campos||[],value=cents(c[3]),supplier=String(c[2]||'');
+   if(r.status_conciliacao==='NF PENDENTE'){pending.push({id:'X-'+r.linha_extracao,supplier,value,resolved:false});continue;}
+   const date=r.emissao_nf||iso(c[1]);if(!date||!c[0]||value===null)continue;
+   const links=(r.linhas_financeiras||[]).map(i=>byLine.get(i)?.id).filter(Boolean);
+   notes.push({id:'N-'+r.linha_extracao,num:String(c[0]),date,supplier,value,links:[...new Set(links)],note:r.status_conciliacao||''});
+ }
+ return {version:1,accounts,notes,pending,costCenters:[]};
+}
+async function cpAuthorized(){const u=await supa.auth.getUser();return !u.error&&u.data?.user?.id===OWNER;}
+function cpClear(){loadToken++;db=null;revision=null;committed=null;const m=document.getElementById('cpMenu');m?.removeAttribute('data-cp-owner');const root=document.getElementById('privTest');if(root){root.hidden=true;for(const id of ['cpbody','cpkpis','cppending','cpdialogbody','cptabs','cpfilters','cpactions','cpfoot'])$(id).replaceChildren();if($('cpdialog').open)$('cpdialog').close();}}
+window.cpPrivAtualizarAcesso=async()=>{try{const ok=await cpAuthorized();if(ok&&perfilLogado==='ADMIN'){document.getElementById('cpMenu').dataset.cpOwner='sim';document.getElementById('cpMenu').style.display='block';}else cpClear();}catch{cpClear();}};
+supa.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'||session?.user?.id&&session.user.id!==OWNER)cpClear();});
+async function cpLoad(){
+ const token=++loadToken,msg=document.getElementById('cpLoadMsg'),root=document.getElementById('privTest');root.hidden=true;msg.hidden=false;msg.textContent='CONSULTANDO CONTROLE PARTICULAR...';
+ try{
+   if(!await cpAuthorized()||perfilLogado!=='ADMIN')throw Error('ACESSO RESTRITO.');
+   const q=await supa.from(TABLE).select('revisao,dados').eq('owner_id',OWNER).maybeSingle();if(q.error)throw q.error;
+   if(token!==loadToken)return;
+   if(q.data){if(!validState(q.data.dados))throw Error('Dados de teste inválidos.');db=q.data.dados;revision=q.data.revisao;}
+   else {
+    const rows=[];
+    for(let i=0;;i+=500){const r=await supa.from('contas_pagar_importacao_teste').select('aba,linha_extracao,campos,controle,status_conciliacao,emissao_nf,linhas_financeiras').order('linha_extracao').range(i,i+499);if(r.error)throw r.error;rows.push(...r.data);if(r.data.length<500)break;}
+    if(!rows.length)throw Error('Base de importação indisponível.');
+    db=convert(rows);revision=null;
+   }
+   if(token!==loadToken)return;ensureCenters();committed=copy(db);page=0;root.hidden=false;msg.hidden=true;render();
+   $('cpstatusmsg').textContent=revision?'HOMOLOGAÇÃO PARTICULAR · dados salvos no banco de teste.':'HOMOLOGAÇÃO PARTICULAR · planilha atualizada em 18/12. Alterações salvas somente no controle de teste.';
+ }catch(e){if(token!==loadToken)return;db=null;committed=null;msg.textContent='NÃO FOI POSSÍVEL ABRIR: '+(e.message||e);}
+}
+window.cpAbrir=async(btn)=>{try{if(!await cpAuthorized()||perfilLogado!=='ADMIN'){cpClear();return;}showPage('cpPrivado',btn);tab='CONTAS A PAGAR';dueMonth=currentMonth();period='MÊS';status='TODOS';query='';centerFilter='TODOS';docFilter='TODOS';page=0;await cpLoad();}catch(e){alert('Controle particular indisponível.');}};
+async function cpSave(integration=null){
+ if(busy||!db)return;busy=true;const root=document.getElementById('privTest'), token=loadToken;root.inert=true;
+ try{
+   if(!await cpAuthorized())throw Error('SESSÃO ENCERRADA.');
+   let q;
+   if(integration){
+     const r=integration.kind==='ACCOUNT'
+       ?await supa.rpc('cp_lancar_compra_bovinos',{p_revisao:revision,p_dados:db,p_contas:integration.accountIds,p_lote_id:integration.lotId,p_compra:integration.purchase})
+       :await supa.rpc('cp_confirmar_nf_bovinos',{p_revisao:revision,p_dados:db,p_nota_id:integration.noteId,p_lote_id:integration.lotId,p_compra:integration.purchase});
+     q={error:r.error,data:r.data==null?null:{revisao:r.data}};
+   }else if(revision===null)q=await supa.from(TABLE).insert({owner_id:OWNER,revisao:1,dados:db,atualizado_em:new Date().toISOString()}).select('revisao').single();
+   else q=await supa.from(TABLE).update({revisao:Number(revision)+1,dados:db,atualizado_em:new Date().toISOString()}).eq('owner_id',OWNER).eq('revisao',revision).select('revisao').maybeSingle();
+   if(q.error)throw q.error;if(!q.data)throw Error('Dados alterados em outra janela. Atualize e refaça a operação.');
+   if(token!==loadToken)return;
+   revision=q.data.revisao;committed=copy(db);render();$('cpstatusmsg').textContent=integration?(integration.kind==='ACCOUNT'?'LANÇAMENTO SALVO · COMPRA DE BOVINOS GRAVADA OU VINCULADA.':'NF CONFIRMADA · COMPRA DE BOVINOS GRAVADA OU VINCULADA COM SUCESSO.'):'HOMOLOGAÇÃO PARTICULAR · alteração salva no banco de teste.';
+ }catch(e){if(token===loadToken){db=copy(committed);render();alert('Alteração NÃO salva: '+(e.message||e));}}
+ finally{busy=false;root.inert=false;}
+}
+function reviewReasons(a){
+ const reasons=[];
+ if(a.value==null)reasons.push('VALOR DO LANÇAMENTO NÃO INFORMADO');
+ if(a.paid==null){const raw=String(a.source?.[0]?.campos?.[6]??'').trim();reasons.push(raw?'CONFIRMAR BAIXA: '+raw:'VALOR PAGO NÃO INFORMADO');}
+ if(!a.due)reasons.push('VENCIMENTO NÃO INFORMADO');
+ if(a.paid>0&&!a.payment)reasons.push('DATA DO PAGAMENTO NÃO INFORMADA');
+ if(a.review&&/Divergência com aba/i.test(a.note||''))reasons.push('DIVERGÊNCIA COM ABA DE CONTROLE ESPECIAL');
+ if(a.review&&!reasons.length)reasons.push('CONFERIR DADOS IMPORTADOS E OBSERVAÇÕES');
+ return reasons;
+}
+const needsReview=a=>reviewReasons(a).length>0;
+function cpChooseNF(id){
+ const a=db.accounts.find(x=>x.id===id),nn=notesFor(a);
+ if(!nn.length){nfEdit(null,id);return;}
+ modal('<h2>NOTAS FISCAIS VINCULADAS</h2>'+nn.map((n,i)=>'<p>'+esc(n.num)+' · '+dt(n.date)+' · '+money(n.value)+' <button type="button" data-cp-n="'+i+'">EDITAR</button></p>').join('')+'<div class="cpright"><button id="cancel">FECHAR</button><button class="primary" id="cpnewnf">+ OUTRA NF</button></div>');
+ $('cancel').onclick=close;$('cpnewnf').onclick=()=>{close();nfEdit(null,id)};$('cpdialogbody').querySelectorAll('[data-cp-n]').forEach(b=>b.onclick=()=>{close();nfEdit(nn[+b.dataset.cpN],id)});
+}
+const currentMonth=()=>new Date().toLocaleDateString('sv-SE').slice(0,7);let tab='CONTAS A PAGAR',page=0,mode='MENSAL',month=currentMonth(),dueMonth=currentMonth(),year=currentMonth().slice(0,4),start=currentMonth().slice(0,4)+'-01-01',end=currentMonth().slice(0,4)+'-12-31',query='',status='TODOS',period='MÊS',centerFilter='TODOS',docFilter='TODOS';const size=50,esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])), money=x=>x==null?'A CONFERIR':(x/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}), dt=x=>x?x.split('-').reverse().join('/'):'—', today=()=>new Date().toLocaleDateString('sv-SE'), norm=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase(), uid=()=>globalThis.crypto?.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2), sum=(a,k)=>a.reduce((s,x)=>s+(x[k]||0),0), cval=x=>Math.round(Number(x)*100), bal=x=>x.paid==null||x.value==null?null:x.value-x.paid, stat=x=>x.paid==null||x.value==null?'A CONFERIR':x.paid>=x.value?'PAGO':x.paid>0?'PARCIAL':x.due&&x.due<today()?'VENCIDO':'A VENCER', color=s=>s==='PAGO'||s==='RECEBIDA'?'green':s==='VENCIDO'||s==='PENDENTE'?'red':'amber', notesFor=a=>a?db.notes.filter(n=>n.links.includes(a.id)):[], noteFor=a=>notesFor(a)[0], scope=s=>/DARROS|SORO/.test(norm(s))?'DARROS':/MAT[EH]?[UH]?[ES]S?\s*FERRARI|MATHEUS FERRARI|MATEUS FERRARI/.test(norm(s))?'MATEUS':'', save=cpSave, field=(label,id,html)=>`<div class="cpfield"><label for="${id}">${label}</label>${html}</div>`, inp=(id,v='',type='text',extra='')=>`<input id="${id}" type="${type}" value="${esc(v)}" ${extra}>`, sel=(id,options,v)=>`<select id="${id}">${options.map(o=>`<option ${o===v?'selected':''}>${esc(o)}</option>`).join('')}</select>`, kpi=(l,v,cl='')=>`<div class="cpkpi"><small>${l}</small><strong class="${cl}">${esc(v)}</strong></div>`, matches=(x)=>norm(x).includes(norm(query)), dateMatch=d=>mode==='MENSAL'?String(d||'').startsWith(month):mode==='ANUAL'?String(d||'').startsWith(year):!!d&&d>=start&&d<=end, modal=html=>{$('cpdialogbody').innerHTML=html;$('cpdialog').showModal()}, close=()=>$('cpdialog').close(), val=id=>$(id).value.trim();
+
+function nfNumberKey(v){return String(v||'').trim().replace(/^0+(?=\d)/,'');}
+function referenceNumbers(a){
+ const text=norm(a?.ref).trim();
+ if(!text||/\bSEM\s+NF\b|\bCUPOM\b/.test(text))return [];
+ let out=[];
+ if(/^\d+$/.test(text))out.push(text);
+ for(const m of text.matchAll(/(?:^|[^A-Z0-9])(?:NF(?:-?E|S)?|NOTAS?\s+FISCA(?:L|IS))\s*[.°º:#-]*\s*(\d+(?:\s*[/,;]\s*\d+)*)/g))out.push(...m[1].match(/\d+/g)||[]);
+ return [...new Set(out)];
+}
+function documentType(a){if(notesFor(a).length)return 'CONFIRMADA NO IR';if(referenceNumbers(a).length)return 'NF INFORMADA';if(/\bCUPOM\b/.test(norm(a?.ref)))return 'CUPOM INFORMADO';return 'SEM NF INFORMADA';}
+function documentHtml(a){
+ const notes=notesFor(a),refs=referenceNumbers(a),remaining=refs.filter(x=>!notes.some(n=>nfNumberKey(n.num)===nfNumberKey(x)));
+ if(notes.length)return '<span class="green"><b>'+notes.map(n=>'NF '+esc(n.num)+' · '+dt(n.date)+(n.purchaseId?' · COMPRA VINCULADA':'')).join('<br>')+'</b></span>'+ (remaining.length?'<br><span class="cpnote">Outras NFs na referência: '+remaining.map(esc).join(', ')+'</span>':'');
+ if(refs.length)return '<span class="green"><b>NF '+refs.map(esc).join(' / ')+'</b></span><br><span class="cpnote">EMISSÃO NÃO INFORMADA NO IR</span>';
+ if(documentType(a)==='CUPOM INFORMADO')return '<span class="green">CUPOM INFORMADO</span>';
+ return '<span class="amber">SEM NF INFORMADA</span>';
+}
+function ensureCenters(){const found=new Map();for(const c of ['BOVINOS',...(Array.isArray(db.costCenters)?db.costCenters:[]),...db.accounts.map(a=>a.costCenter)]){const label=String(c||'').trim().toUpperCase().replace(/\s+/g,' ');if(label&&!found.has(norm(label)))found.set(norm(label),label);}db.costCenters=[...found.values()].sort((x,y)=>x.localeCompare(y,'pt-BR'));for(const a of db.accounts)if(a.costCenter)a.costCenter=found.get(norm(String(a.costCenter).trim().replace(/\s+/g,' ')))||a.costCenter;}
+function rememberCenter(v){const label=String(v||'').trim().toUpperCase().replace(/\s+/g,' ');if(!label)return '';ensureCenters();const match=db.costCenters.find(c=>norm(c)===norm(label));if(match)return match;db.costCenters.push(label);db.costCenters.sort((a,b)=>a.localeCompare(b,'pt-BR'));return label;}
+function centerInput(v){return inp('ecc',v||'','text','list="cpCenterOptions" placeholder="Escolha ou digite um novo" maxlength="100"')+'<datalist id="cpCenterOptions">'+db.costCenters.map(c=>'<option value="'+esc(c)+'"></option>').join('')+'</datalist>';}
+function nfAmountSuggestion(a,ref){
+ if(a?.parcelGroup){const group=db.accounts.filter(b=>b.parcelGroup===a.parcelGroup).sort((x,y)=>x.parcelNumber-y.parcelNumber);return {links:group.map(b=>b.id),value:group.every(b=>b.value!=null)?sum(group,'value'):a.value||0};}
+ const num=nfNumberKey(ref);if(!a||!num)return {links:a?[a.id]:[],value:a?.value||0};
+ const accounts=db.accounts.filter(b=>!b.excluded&&norm(b.supplier)===norm(a.supplier)&&referenceNumbers(b).some(x=>nfNumberKey(x)===num));
+ if(!accounts.some(b=>b.id===a.id))accounts.push(a);
+ return {links:accounts.map(b=>b.id),value:accounts.every(b=>b.value!=null)?sum(accounts,'value'):a.value||0};
+}
+const buttons=['CONTAS A PAGAR','DARROS','MATEUS','CONTROLE IR'];function filters(){ $('cptabs').innerHTML=buttons.map(t=>`<button class="${t===tab?'on':''}" data-tab="${t}">${t}</button>`).join('');$('cptabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;page=0;query='';status='TODOS';centerFilter='TODOS';docFilter='TODOS';render()});let h=field('BUSCAR','cpq',inp('cpq',query,'search','placeholder="Fornecedor, NF, descrição, centro"'));if(tab==='CONTROLE IR'){h+=field('VISÃO','cpmode',sel('cpmode',['MENSAL','PERÍODO','ANUAL'],mode));h+=mode==='MENSAL'?field('MÊS','cpmonth',inp('cpmonth',month,'month')):mode==='ANUAL'?field('ANO','cpyear',inp('cpyear',year,'number','min="1900" max="2100"')):field('DE','cpstart',inp('cpstart',start,'date'))+field('ATÉ','cpend',inp('cpend',end,'date'));h+=field('VÍNCULO','cpstatus',sel('cpstatus',['TODOS','VINCULADAS','SEM VÍNCULO'],status))}else{h+=field('PAGAMENTO','cpstatus',sel('cpstatus',['TODOS','PAGO','PARCIAL','VENCIDO','A VENCER','A CONFERIR','SEM VENCIMENTO'],status))+field('VENCIMENTO','cpperiod',sel('cpperiod',['TODOS','MÊS','PERÍODO','ANUAL'],period))+field('DOCUMENTO FISCAL','cpdoc',sel('cpdoc',['TODOS','CONFIRMADA NO IR','NF INFORMADA','CUPOM INFORMADO','SEM NF INFORMADA'],docFilter))+field('CENTRO DE CUSTO','cpcenter',sel('cpcenter',['TODOS','SEM CENTRO',...db.costCenters],centerFilter));if(period==='MÊS')h+=field('MÊS DO VENCIMENTO','cpduemonth',`<div class="cpmonthnav"><button type="button" id="cpmonthprev" title="Mês anterior" aria-label="Mês anterior" style="padding:7px">‹</button>${inp('cpduemonth',dueMonth,'month','aria-label="Mês do vencimento"')}<button type="button" id="cpmonthnext" title="Próximo mês" aria-label="Próximo mês" style="padding:7px">›</button><button type="button" id="cpmonthnow" title="Voltar ao mês corrente" style="padding:7px;white-space:nowrap">ATUAL</button></div>`);if(period==='ANUAL')h+=field('ANO','cpyear',inp('cpyear',year,'number'));if(period==='PERÍODO')h+=field('DE','cpstart',inp('cpstart',start,'date'))+field('ATÉ','cpend',inp('cpend',end,'date'))} $('cpfilters').innerHTML=h;const binds={cpq:v=>query=v,cpmode:v=>mode=v,cpmonth:v=>month=v||currentMonth(),cpduemonth:v=>dueMonth=v||currentMonth(),cpyear:v=>year=v,cpstart:v=>start=v,cpend:v=>end=v,cpstatus:v=>status=v,cpperiod:v=>period=v,cpdoc:v=>docFilter=v,cpcenter:v=>centerFilter=v};Object.entries(binds).forEach(([id,fn])=>{if($(id))$(id).onchange=e=>{fn(e.target.value);page=0;render()}});const shiftMonth=n=>{const [y,m]=dueMonth.split('-').map(Number),d=new Date(y,m-1+n,1);dueMonth=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');page=0;render()};if($('cpmonthprev'))$('cpmonthprev').onclick=()=>shiftMonth(-1);if($('cpmonthnext'))$('cpmonthnext').onclick=()=>shiftMonth(1);if($('cpmonthnow'))$('cpmonthnow').onclick=()=>{dueMonth=currentMonth();page=0;render()};}
+function pager(n){let max=Math.max(0,Math.ceil(n/size)-1);page=Math.min(page,max);$('cpfoot').innerHTML=`<span class="cpnote">${n} registros · página ${page+1} de ${max+1}</span><div><button id="cpprev" ${page===0?'disabled':''}>ANTERIOR</button> <button id="cpnext" ${page>=max?'disabled':''}>PRÓXIMA</button></div>`;$('cpprev').onclick=()=>{page--;render(false)};$('cpnext').onclick=()=>{page++;render(false)}}
+function render(rebuild=true){if(rebuild)filters();$('cptitle').textContent=tab;$('cppending').innerHTML='';if(tab==='CONTROLE IR'){renderIR();return}let rows=db.accounts.filter(a=>(tab==='CONTAS A PAGAR'?!a.excluded:a.scope===tab)&&matches([a.supplier,a.ref,a.desc,a.costCenter,notesFor(a).map(n=>n.num).join(' ')].join(' '))&&(docFilter==='TODOS'||documentType(a)===docFilter)&&(centerFilter==='TODOS'||(centerFilter==='SEM CENTRO'?!a.costCenter:a.costCenter===centerFilter))&&(status==='TODOS'||(status==='SEM VENCIMENTO'?!a.due:status==='A CONFERIR'?needsReview(a):stat(a)===status))&&(status==='SEM VENCIMENTO'||period==='TODOS'||(period==='MÊS'?String(a.due||'').startsWith(dueMonth):period==='ANUAL'?String(a.due).startsWith(year):a.due>=start&&a.due<=end))).sort((a,b)=>String(a.due||'9999-12-31').localeCompare(String(b.due||'9999-12-31'))||a.supplier.localeCompare(b.supplier));const base=tab==='CONTAS A PAGAR'?rows.filter(a=>!a.excluded):rows;let known=base.filter(a=>a.paid!=null);$('cpkpis').innerHTML=kpi('VALOR LANÇADO',money(sum(base,'value')))+kpi('PAGO',money(sum(known,'paid')),'green')+kpi('A PAGAR',money(known.reduce((s,a)=>s+bal(a),0)),'red')+'<button type="button" class="cpkpi cpReviewKpi" id="cpReviewKpi" title="Mostrar somente os lançamentos a conferir"><small>A CONFERIR</small><strong class="amber">'+base.filter(needsReview).length+'</strong></button>'+kpi('NFs INFORMADAS SEM IR',base.filter(a=>documentType(a)==='NF INFORMADA').length)+kpi('SEM NF INFORMADA',base.filter(a=>documentType(a)==='SEM NF INFORMADA').length);$('cpReviewKpi').onclick=()=>{status=status==='A CONFERIR'?'TODOS':'A CONFERIR';page=0;render()};$('cpactions').innerHTML='<button class="primary" id="cpnew">+ NOVO LANÇAMENTO</button>';$('cpnew').onclick=()=>edit();pager(rows.length);$('cpbody').innerHTML='<div class="cpscroll"><table><thead><tr><th>FORNECEDOR / REFERÊNCIA</th><th>DESCRIÇÃO / CENTRO DE CUSTO</th><th>VENCIMENTO</th><th>VALOR</th><th>PAGO</th><th>A PAGAR</th><th>SITUAÇÃO</th><th>NF</th><th>AÇÕES</th></tr></thead><tbody>'+rows.slice(page*size,(page+1)*size).map(a=>{let nn=notesFor(a),n=nn[0],s=stat(a);return `<tr><td><b>${esc(a.supplier)}</b><br><span class="cpnote">${esc(a.ref)}</span>${parcelLabel(a)?'<br><b class="cpnote">'+esc(parcelLabel(a))+'</b>':''}</td><td>${esc(a.desc)}${a.costCenter?'<br><span class="cpnote">CC: '+esc(a.costCenter)+'</span>':''}${a.purchaseId?'<br><span class="green">COMPRA VINCULADA</span>':''}${needsReview(a)?'<br><span class="amber"><b>A CONFERIR:</b> '+esc(reviewReasons(a).join(' · '))+'</span>':''}${a.excluded?'<br><span class="amber">EXCLUSIVO DARROS · FORA DO TOTAL PRINCIPAL</span>':''}</td><td>${dt(a.due)}</td><td class="num">${money(a.value)}</td><td class="num">${money(a.paid)}</td><td class="num">${money(bal(a))}</td><td class="${color(s)}">${s}</td><td>${documentHtml(a)}</td><td><button class="cpmini" data-edit="${a.id}">EDITAR</button> <button class="cpmini" data-pay="${a.id}">BAIXA</button> <button class="cpmini" data-nf="${a.id}">${n?'VER NF':referenceNumbers(a).length?'CONFIRMAR EMISSÃO':'NF OK'}</button></td></tr>`}).join('')+'</tbody></table></div>';bindRows();}
+function bindRows(){document.querySelectorAll('#privTest [data-edit]').forEach(b=>b.onclick=()=>edit(db.accounts.find(a=>a.id===b.dataset.edit)));document.querySelectorAll('#privTest [data-pay]').forEach(b=>b.onclick=()=>pay(db.accounts.find(a=>a.id===b.dataset.pay)));document.querySelectorAll('#privTest [data-nf]').forEach(b=>b.onclick=()=>cpChooseNF(b.dataset.nf));document.querySelectorAll('#privTest [data-note]').forEach(b=>b.onclick=()=>nfEdit(db.notes.find(n=>n.id===b.dataset.note)));}
+
+function parcelLabel(a){return a?.parcelGroup&&a.parcelCount>1?'PARCELA '+a.parcelNumber+'/'+a.parcelCount:'';}
+function validDue(d){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(d||'')))return false;const t=new Date(d+'T00:00:00Z');return Number.isFinite(t.getTime())&&t.toISOString().slice(0,10)===d;}
+function nextParcelDue(d,offset){
+ if(!validDue(d))return '';
+ const [year,month,day]=d.split('-').map(Number),m0=month-1+offset,y=year+Math.floor(m0/12),m=((m0%12)+12)%12;
+ const last=new Date(Date.UTC(y,m+1,0)).getUTCDate();
+ return String(y).padStart(4,'0')+'-'+String(m+1).padStart(2,'0')+'-'+String(Math.min(day,last)).padStart(2,'0');
+}
+function parcelCents(v){const raw=String(v??'').trim(),n=Number(raw),c=Math.round(n*100);return raw&&Number.isFinite(n)&&Number.isSafeInteger(c)&&n>=0&&Math.abs(n*100-c)<.00001?c:null;}
+function parcelPlan(total,count,due){
+ if(!Number.isInteger(count)||count<1||count>120)return [];
+ const quotient=total==null?null:Math.floor(total/count),rem=total==null?0:total%count;
+ return Array.from({length:count},(_,i)=>({number:i+1,value:quotient==null?null:quotient+(i<rem?1:0),due:nextParcelDue(due,i)}));
+}
+function parcelCheck(rows,total,count){
+ if(!Number.isInteger(count)||count<1||count>120||rows.length!==count||total===null)return {ok:false,total:null,diff:null};
+ const validAmounts=rows.every(p=>Number.isSafeInteger(p.value)&&p.value>0),sum=rows.reduce((t,p)=>t+(Number.isSafeInteger(p.value)?p.value:0),0),validDates=rows.every(p=>validDue(p.due));
+ return {ok:validAmounts&&validDates&&sum===total,total:sum,diff:total-sum,validAmounts,validDates};
+}
+function parcelEntries(base,rows){
+ const gid=uid(),total=rows.reduce((t,r)=>t+r.value,0);
+ return rows.map((r,i)=>({...base,id:uid(),due:r.due,value:r.value,paid:0,payment:'',review:false,parcelGroup:gid,parcelNumber:i+1,parcelCount:rows.length,parcelOriginalTotal:total}));
+}
+function cpAutomaticScope(supplier,previous){
+ const key=norm(supplier).trim().replace(/\s+/g,' ');
+ const explicit=scope(supplier);
+ if(explicit)return explicit;
+ if(!key)return '';
+ if(previous&&norm(previous.supplier).trim().replace(/\s+/g,' ')===key&&['DARROS','MATEUS'].includes(previous.scope))return previous.scope;
+ const matches=[...new Set(db.accounts.filter(a=>norm(a.supplier).trim().replace(/\s+/g,' ')===key&&['DARROS','MATEUS'].includes(a.scope)).map(a=>a.scope))];
+ return matches.length===1?matches[0]:'';
+}
+function cpIsBovineCenter(v){return /^BOVINOS?$/.test(norm(v).trim())}
+function cpAccountLotIds(accounts){
+ const ids=new Set();
+ for(const z of accounts.filter(Boolean)){
+  if(z.purchaseId)ids.add(z.purchaseId);
+  for(const n of notesFor(z))if(n.purchaseId)ids.add(n.purchaseId);
+ }
+ return [...ids];
+}
+function cpAccountGroup(a){return a?(a.parcelGroup?db.accounts.filter(z=>z.parcelGroup===a.parcelGroup):[a]):[]}
+function cpAccountBovinePanel(a,linked,conflict){
+ const options=(id,arr,selected)=>'<select id="'+id+'">'+arr.map(o=>'<option value="'+esc(o[0])+'" '+(String(o[0])===String(selected)?'selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select>';
+ const locals=[['','SELECIONAR NA CHEGADA'],...Array.from(document.getElementById('cp_local')?.options||[]).filter(o=>o.value).map(o=>[o.value,o.textContent])];
+ const trucks=[['','SELECIONE'],...Array.from(document.getElementById('cp_caminhao')?.options||[]).filter(o=>o.value).map(o=>[o.value,o.textContent])];
+ return `<div id="abPanel" class="cpBovine" hidden><h3>COMPRA DE BOVINOS · VÍNCULO COM O CADASTRO DE COMPRAS</h3>
+ ${conflict?'<p class="amber">Este lançamento está relacionado a mais de uma compra. Confira os vínculos existentes antes de cadastrar outra.</p>':linked?'<p class="green"><b>COMPRA JÁ VINCULADA.</b> O lote será mantido. As parcelas da compra compartilham o vínculo; a NF poderá ser confirmada posteriormente.</p>':''}
+ <div id="abChoices" ${linked||conflict?'hidden':''}>
+ ${field('VÍNCULO DA COMPRA','abMode',options('abMode',[['NEW','CADASTRAR NOVA COMPRA'],['EXISTING','VINCULAR COMPRA EXISTENTE'],['NONE','SOMENTE CONTA (NÃO É NOVA COMPRA)']],a?'EXISTING':'NEW'))}
+ <div id="abExisting" hidden><div class="cpgrid">${field('BUSCAR COMPRA','abSearch',inp('abSearch',a?.supplier||'','search','placeholder="Origem, categoria, data ou quantidade"'))}${field('COMPRA EXISTENTE','abLot','<select id="abLot"><option value="">SELECIONE</option></select>')}</div><p class="cpnote" id="abInfo"></p></div>
+ <div id="abNew" hidden><div class="cpgrid">
+ ${field('LOCALIDADE (OPCIONAL)','abLocal',options('abLocal',locals,''))}
+ ${field('DATA DA COMPRA *','abDate',inp('abDate',today(),'date'))}
+ ${field('DATA DA CHEGADA','abArrival',inp('abArrival','','date'))}
+ ${field('QUANTIDADE DE ANIMAIS *','abQty',inp('abQty','','number','min="1" step="1"'))}
+ ${field('ORIGEM DA COMPRA *','abOrigin',inp('abOrigin',a?.supplier||''))}
+ ${field('SEXO','abSex',inp('abSex',''))}
+ ${field('VALOR POR ANIMAL R$ *','abPrice',inp('abPrice','','number','min="0" step="0.01"'))}
+ ${field('COMISSÃO POR ANIMAL R$','abCommission',inp('abCommission',0,'number','min="0" step="0.01"'))}
+ ${field('TIPO DE FRETE','abFreightType',options('abFreightType',[['TERCEIRIZADO','TERCEIRIZADO'],['PROPRIO','PRÓPRIO']],'TERCEIRIZADO'))}
+ ${field('FRETE POR ANIMAL R$','abFreight',inp('abFreight',0,'number','min="0" step="0.01"'))}
+ ${field('CAMINHÃO PRÓPRIO','abTruck',options('abTruck',trucks,''))}
+ ${field('FATURAMENTO FRETE PRÓPRIO R$','abRevenue',inp('abRevenue','','number','readonly'))}
+ ${field('CATEGORIA','abCategory',inp('abCategory',''))}
+ ${field('IDADE','abAge',inp('abAge',''))}
+ ${field('MARCA','abBrand',inp('abBrand',''))}
+ ${field('GTA RECEBIDA?','abGta',sel('abGta',['NÃO','SIM'],'NÃO'))}
+ </div><div class="cpactions"><button type="button" id="abSuggest">SUGERIR VALOR POR ANIMAL (VALOR TOTAL ÷ QUANTIDADE)</button></div>
+ <p class="cpnote" id="abTotal"></p><p class="cpnote">Valores de compra, frete e comissão são por animal. Use a sugestão somente se o valor total da conta corresponder aos animais, sem frete/comissão.</p>
+ <p class="cpnote">A compra será cadastrada como NÃO PROCESSADA e a NF ficará pendente até a confirmação de emissão. Nenhum animal será inserido no estoque.</p>
+ </div><p class="cpnote" id="abNone" hidden>O lançamento será somente financeiro. Use esta opção para despesas do centro de custo BOVINOS que não representam compra de animais.</p>
+ </div></div>`;
+}
+function cpBindAccountBovine(a,linked,conflict){
+ let lots=null,loading=false,error='',form=$('cpform'),lastSupplier=a?.supplier||'';
+ function renderLots(){
+  const el=$('abLot');if(!el||$('cpform')!==form)return;
+  const old=el.value,q=norm(val('abSearch'));
+  const list=(lots||[]).filter(r=>norm([r.origem_compra,r.categoria,dt(r.data_compra),r.data_compra,r.quantidade_animais,r.localizacao].join(' ')).includes(q)||r.id===old);
+  el.innerHTML='<option value="">'+(loading?'CONSULTANDO...':error?'ERRO NA CONSULTA':list.length?'SELECIONE A COMPRA':'NENHUMA COMPRA ENCONTRADA')+'</option>'+list.map(r=>'<option value="'+esc(r.id)+'">'+esc([dt(r.data_compra),r.origem_compra,(r.quantidade_animais??'?')+' CAB.',r.categoria||''].join(' · '))+'</option>').join('');
+  if(list.some(r=>r.id===old))el.value=old;
+  $('abInfo').textContent=error||(loading?'Aguarde a consulta.':list.length+' compra(s) encontrada(s). Limpe ou altere a busca para ver outras.');
+  if(el.value)lotInfo();
+ }
+ function lotInfo(){const r=(lots||[]).find(z=>z.id===val('abLot'));if(r)$('abInfo').textContent=(r.valor_compra==null?'VALOR NÃO INFORMADO':money(Math.round(Number(r.valor_compra)*100))+' POR ANIMAL')+' · NF '+(r.nf_recebida?'JÁ RECEBIDA':'PENDENTE')+' · O LOTE NÃO SERÁ DUPLICADO.'}
+ async function loadLots(){
+  if(loading||lots)return;loading=true;error='';renderLots();
+  try{const list=[];for(let i=0;;i+=500){const r=await supa.from('entradas_lotes').select('id,origem_compra,data_compra,quantidade_animais,valor_compra,categoria,localizacao,nf_recebida').order('data_compra',{ascending:false}).order('id').range(i,i+499);if(r.error)throw r.error;list.push(...r.data);if(r.data.length<500)break}lots=list}
+  catch(e){error='NÃO FOI POSSÍVEL CONSULTAR AS COMPRAS: '+(e.message||e)}
+  finally{loading=false;if($('cpform')===form)renderLots()}
+ }
+ function recalc(){
+  const qty=Number(val('abQty')),price=Number(val('abPrice')),c=Number(val('abCommission')),f=Number(val('abFreight')),own=val('abFreightType')==='PROPRIO';
+  $('abTruck').closest('.cpfield').hidden=!own;$('abRevenue').closest('.cpfield').hidden=!own;
+  $('abRevenue').value=own?(Math.round(qty*f*100)/100).toFixed(2):'';
+  $('abTotal').textContent=qty>0&&val('abPrice')?'TOTAL DOS ANIMAIS: '+money(Math.round(qty*price*100))+' · COMISSÃO: '+money(Math.round(qty*c*100))+' · FRETE: '+money(Math.round(qty*f*100)):'INFORME QUANTIDADE E VALOR POR ANIMAL.';
+ }
+ function update(){
+  const active=cpIsBovineCenter(val('ecc')),m=val('abMode');$('abPanel').hidden=!(active||linked||conflict);
+  $('abNew').hidden=!(active&&!linked&&!conflict&&m==='NEW');$('abExisting').hidden=!(active&&!linked&&!conflict&&m==='EXISTING');$('abNone').hidden=!(active&&!linked&&!conflict&&m==='NONE');
+  if(active&&!linked&&!conflict&&m==='EXISTING'){if(!val('abSearch'))$('abSearch').value=val('es');loadLots();renderLots()}
+  recalc();
+ }
+ $('ecc').addEventListener('input',update);$('ecc').addEventListener('change',update);$('abMode').onchange=update;
+ $('es').addEventListener('input',()=>{if(!val('abOrigin')||val('abOrigin')===lastSupplier)$('abOrigin').value=val('es');if(!val('abSearch')||val('abSearch')===lastSupplier)$('abSearch').value=val('es');lastSupplier=val('es');if(lots)renderLots()});
+ $('abSearch').oninput=renderLots;$('abLot').onchange=lotInfo;
+ for(const id of ['abQty','abPrice','abCommission','abFreight','abFreightType'])$(id).oninput=recalc;
+ $('abFreightType').onchange=recalc;
+ $('abSuggest').onclick=()=>{const qty=Number(val('abQty')),v=Number(val('ea'));if(!Number.isSafeInteger(qty)||qty<1||!(v>0)){alert('Informe a quantidade e o valor total da compra.');return;}$('abPrice').value=(v/qty).toFixed(2);recalc()};
+ update();
+ return function prepare(){
+  if(linked||conflict||!cpIsBovineCenter(val('ecc'))||val('abMode')==='NONE')return {ok:true,integration:null};
+  const m=val('abMode');
+  if(m==='EXISTING'){
+   const lotId=val('abLot');if(!lotId||!(lots||[]).some(r=>r.id===lotId)){alert('Selecione a compra existente.');return {ok:false}}
+   return {ok:true,integration:{kind:'ACCOUNT',lotId,purchase:null}};
+  }
+  const qty=Number(val('abQty')),price=Number(val('abPrice')),commission=Number(val('abCommission')||0),freight=Number(val('abFreight')||0),own=val('abFreightType')==='PROPRIO';
+  if(!validDue(val('abDate'))||!val('abOrigin')||!Number.isSafeInteger(qty)||qty<1||!val('abPrice')||![price,commission,freight].every(v=>Number.isFinite(v)&&v>=0)||(own&&!val('abTruck'))){alert('Confira os dados obrigatórios da compra: origem, data, quantidade, valor por animal e caminhão quando próprio.');return {ok:false}}
+  if(!confirm('Cadastrar a compra de bovinos juntamente com a conta a pagar? Nenhum animal será incluído no estoque.'))return {ok:false};
+  const purchase={localizacao:val('abLocal')||null,data_compra:val('abDate'),data_chegada:val('abArrival')||null,quantidade_animais:qty,origem_compra:val('abOrigin').toUpperCase(),sexo:val('abSex').toUpperCase(),valor_compra:price,comissao:commission,frete:freight,categoria:val('abCategory').toUpperCase(),idade:val('abAge').toUpperCase(),marca:val('abBrand').toUpperCase(),tipo_frete:val('abFreightType'),caminhao_frete_id:own?Number(val('abTruck')):null,gta_recebida:val('abGta')==='SIM'};
+  return {ok:true,integration:{kind:'ACCOUNT',lotId:globalThis.crypto.randomUUID(),purchase}};
+ }
+}
+
+function edit(a){
+ const x=a||{supplier:'',ref:'',desc:'',due:'',value:0,paid:0,payment:'',posted:'NÃO',scope:'',note:'',review:false,source:[],nf:''};
+ const existingLots=cpAccountLotIds(cpAccountGroup(a)),linkedLot=existingLots.length===1?existingLots[0]:'',linkedConflict=existingLots.length>1;
+ modal(`<h2>${a?(parcelLabel(a)?'EDITAR '+parcelLabel(a):'EDITAR LANÇAMENTO'):'NOVO LANÇAMENTO'}</h2><form id="cpform">
+ <div class="cpgrid">${field('FORNECEDOR','es',inp('es',x.supplier,'text','required'))}${field('REFERÊNCIA / NF','er',inp('er',x.ref))}${field('DESCRIÇÃO','ed',inp('ed',x.desc))}${field('CENTRO DE CUSTO','ecc',centerInput(x.costCenter))}
+ ${field(a?'VENCIMENTO':'VENCIMENTO INICIAL','ev',inp('ev',x.due,'date'))}${field(a?'VALOR R$':'VALOR TOTAL R$','ea',inp('ea',x.value==null?'':x.value/100,'number','step="0.01" min="0" required'))}
+ ${a?'':field('PARCELAMENTO (VEZES)','epcount',inp('epcount',1,'number','min="1" max="120" step="1" required'))}
+ ${field('OBSERVAÇÕES','eo',inp('eo',x.note))}</div>
+ ${cpAccountBovinePanel(a,linkedLot,linkedConflict)}
+ ${a?'':'<div id="cpfSchedule" hidden><div class="cphead"><h3>CONFERÊNCIA DAS PARCELAS</h3><button type="button" id="cpfEqual">REDIVIDIR VALORES</button></div><p class="cpnote">Os vencimentos são sugeridos mês a mês. Altere as datas e os valores de cada parcela antes de salvar.</p><div class="cpscroll"><table class="cpfTable"><thead><tr><th>PARCELA</th><th>VENCIMENTO</th><th>VALOR R$</th></tr></thead><tbody id="cpfRows"></tbody></table></div><div id="cpfStatus" role="status" aria-live="polite"></div></div>'}
+ <p class="cpnote">DARROS e MATEUS são vinculados automaticamente pelo fornecedor. O centro de custo é cadastrado ao salvar; pagamento e NF são independentes.</p>
+ ${x.source?.length?`<details><summary>Origem na planilha / dados importados</summary><pre style="white-space:pre-wrap;font-size:10px">${esc(JSON.stringify(x.source,null,2))}</pre></details>`:''}
+ <div class="cpright"><button type="button" id="cancel">CANCELAR</button><button class="primary" type="submit" id="cpfSave">SALVAR</button></div></form>`);
+ $('cancel').onclick=close;
+ const prepareBovine=cpBindAccountBovine(a,linkedLot,linkedConflict);
+ let rows=[],count=1;
+ function refreshStatus(){
+  const total=parcelCents(val('ea')),n=Number(val('epcount')),st=$('cpfStatus'),saveBtn=$('cpfSave'),panel=$('cpfSchedule');
+  panel.hidden=!(n>1);if(n===1){saveBtn.disabled=total===null;saveBtn.textContent='SALVAR';return;}
+  if(!Number.isInteger(n)||n<2||n>120){saveBtn.disabled=true;saveBtn.textContent='SALVAR';return;}
+  const ck=parcelCheck(rows,total,n);
+  let detail=total===null?'INFORME O VALOR TOTAL.':!ck.validAmounts?'INFORME UM VALOR MAIOR QUE ZERO EM TODAS AS PARCELAS.':!ck.validDates?'INFORME TODOS OS VENCIMENTOS.':ck.diff>0?'FALTAM '+money(ck.diff):ck.diff<0?'EXCEDE '+money(-ck.diff):'TOTAL CONFERIDO';
+  st.className=ck.ok?'green cpfSummary':'amber cpfSummary';
+  st.innerHTML='<b>TOTAL DAS PARCELAS: '+money(ck.total)+'</b><span>VALOR DO LANÇAMENTO: '+money(total)+'</span><span><b>'+esc(detail)+'</b></span>';
+  saveBtn.disabled=!ck.ok;saveBtn.textContent='SALVAR '+n+' PARCELAS';
+ }
+ function drawRows(){
+  const n=Number(val('epcount')),panel=$('cpfSchedule');panel.hidden=!(n>1);
+  $('cpfRows').innerHTML=n>1&&n<=120?rows.map((r,i)=>'<tr><td><b>'+r.number+'/'+n+'</b></td><td><input aria-label="Vencimento da parcela '+r.number+'" type="date" data-pdue="'+i+'" value="'+esc(r.due)+'" required></td><td><input aria-label="Valor da parcela '+r.number+'" type="number" min="0.01" step="0.01" data-pvalue="'+i+'" value="'+(r.value==null?'':(r.value/100).toFixed(2))+'" required></td></tr>').join(''):'';
+  $('cpfRows').querySelectorAll('[data-pdue]').forEach(t=>{t.oninput=()=>{const idx=Number(t.dataset.pdue);rows[idx].due=t.value;if(idx===0){$('ev').value=t.value;if(validDue(t.value)&&rows.slice(1).every(r=>!r.due)){rows=rows.map((r,i)=>({...r,due:nextParcelDue(t.value,i)}));drawRows();return;}}refreshStatus();}});
+  $('cpfRows').querySelectorAll('[data-pvalue]').forEach(t=>{t.oninput=()=>{rows[Number(t.dataset.pvalue)].value=parcelCents(t.value);refreshStatus();}});
+  refreshStatus();
+ }
+ function resetPlan(){count=Number(val('epcount'));rows=parcelPlan(parcelCents(val('ea')),count,val('ev'));drawRows();}
+ function redistribute(){const n=Number(val('epcount'));if(n!==count||rows.length!==n){resetPlan();return;}const plan=parcelPlan(parcelCents(val('ea')),n,val('ev'));rows=rows.map((r,i)=>({...r,value:plan[i]?.value??null}));drawRows();}
+ function updateDates(){const n=Number(val('epcount'));if(n!==count||rows.length!==n){resetPlan();return;}rows=rows.map((r,i)=>({...r,due:nextParcelDue(val('ev'),i)}));drawRows();}
+ if(!a){
+  $('epcount').oninput=resetPlan;
+  // Changing the total recalculates amounts but preserves any manually adjusted dates.
+  $('ea').oninput=redistribute;
+  // Changing the initial due date recalculates monthly dates but preserves adjusted amounts.
+  $('ev').onchange=updateDates;
+  $('cpfEqual').onclick=redistribute;
+  resetPlan();
+ }
+ $('cpform').onsubmit=e=>{
+  e.preventDefault();if(busy)return;
+  const value=parcelCents(val('ea')),n=a?1:Number(val('epcount'));
+  if(!val('es')||value===null||x.paid!=null&&x.paid>value){alert('Confira o fornecedor e o valor (não pode ser inferior ao pago).');return;}
+  if(!a&&(!Number.isInteger(n)||n<1||n>120)){alert('Informe de 1 a 120 parcelas.');return;}
+  if(!a&&n>1&&!parcelCheck(rows,value,n).ok){refreshStatus();alert('Confira os vencimentos e os valores. A soma das parcelas deve ser igual ao valor total.');return;}
+  const prepared=prepareBovine();if(!prepared.ok)return;const integration=prepared.integration;
+  const y={...x,id:x.id||uid(),supplier:val('es').toUpperCase(),ref:val('er'),desc:val('ed'),costCenter:rememberCenter(val('ecc')),due:val('ev'),value,scope:cpAutomaticScope(val('es'),a),note:val('eo')};
+  if(linkedLot)y.purchaseId=linkedLot;
+  if(integration)y.purchaseId=integration.lotId;
+  let entries;
+  if(a){Object.assign(a,y);entries=cpAccountGroup(a);}
+  else {entries=n>1?parcelEntries(y,rows):[y];db.accounts.push(...entries);}
+  if(integration){
+   // As parcelas de um mesmo lançamento representam uma única compra.
+   for(const z of entries){z.purchaseId=integration.lotId;z.costCenter=y.costCenter}
+   integration.accountIds=entries.map(z=>z.id);
+   for(const note of db.notes.filter(note=>(note.links||[]).some(id=>integration.accountIds.includes(id)))){note.purchaseId=integration.lotId;note.isBovine=true;}
+  }
+  close();save(integration);
+ };
+}
+
+function pay(a){if(a.value==null){alert('Informe primeiro o valor do lançamento.');return}modal(`<h2>BAIXA DE PAGAMENTO · ${esc(a.supplier)}${parcelLabel(a)?' · '+esc(parcelLabel(a)):''}</h2><p>Valor original: <b>${money(a.value)}</b> · Pago anterior: ${money(a.paid)}</p><form id="cpform"><div class="cpgrid">${field('TOTAL PAGO ACUMULADO R$','pa',inp('pa',a.paid==null?'':a.paid/100,'number','step="0.01" min="0" required'))}${field('DATA DO PAGAMENTO','pd',inp('pd',a.payment||today(),'date'))}${field('OBSERVAÇÃO / COMPENSAÇÃO','po',inp('po',a.note))}</div><p class="cpnote">Informe o total já pago, incluindo eventuais pagamentos anteriores.</p><div class="cpright"><button type="button" id="cancel">CANCELAR</button><button type="button" id="full">QUITAR INTEGRAL</button><button class="primary">SALVAR BAIXA</button></div></form>`);$('cancel').onclick=close;$('full').onclick=()=>{$('pa').value=a.value/100};$('cpform').onsubmit=e=>{e.preventDefault();let p=cval(val('pa'));if(!Number.isFinite(p)||p<0||p>a.value){alert('Valor pago inválido.');return}if(p>0&&!validDue(val('pd'))){alert('Informe a data do pagamento.');return;}a.paid=p;a.payment=p?val('pd'):'';a.note=val('po');a.review=false;a.paymentHistory=[...(a.paymentHistory||[]),{date:a.payment,total:p,note:a.note}];close();save()}}
+function nfEdit(n,aid){
+ let a=db.accounts.find(x=>x.id===aid),refs=referenceNumbers(a),suggested=refs.find(v=>!notesFor(a).some(f=>nfNumberKey(v)===nfNumberKey(f.num)))||'',suggestion=nfAmountSuggestion(a,suggested),x=n||{id:uid(),num:suggested,date:'',supplier:a?.supplier||'',value:suggestion.value,links:suggestion.links,note:''};
+ let selected=new Set(x.links),initialLots=cpAccountLotIds([a,...db.accounts.filter(z=>selected.has(z.id))]),linked=x.purchaseId||(initialLots.length===1?initialLots[0]:''),isBovine=!!linked||x.isBovine===true||x.isBovine==null&&[a,...db.accounts.filter(z=>selected.has(z.id))].some(z=>z&&/\bBOVIN[OA]S?\b/.test(norm(z.ref+' '+z.desc+' '+z.costCenter)));
+ const choice=(id,options,selected)=>'<select id="'+id+'">'+options.map(o=>'<option value="'+esc(o[0])+'" '+(String(o[0])===String(selected)?'selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select>';
+ const locals=[['','SELECIONAR NA CHEGADA'],...(Array.from(document.getElementById('cp_local')?.options||[]).filter(o=>o.value).map(o=>[o.value,o.textContent]))];
+ const trucks=[['','SELECIONE'],...(Array.from(document.getElementById('cp_caminhao')?.options||[]).filter(o=>o.value).map(o=>[o.value,o.textContent]))];
+ modal(`<h2>${n?'EDITAR / VINCULAR':'CONFIRMAR'} NOTA FISCAL</h2>
+ <form id="cpform"><div class="cpgrid">
+ ${field('FORNECEDOR','ns',inp('ns',x.supplier,'text','required'))}
+ ${field('NÚMERO DA NF','nn',inp('nn',x.num,'text','required'))}
+ ${field('EMISSÃO','nd',inp('nd',x.date,'date','required'))}
+ ${field('VALOR TOTAL DA NF R$','nv',inp('nv',x.value==null?'':x.value/100,'number','step="0.01" min="0.01" required'))}
+ ${field('OBSERVAÇÃO','no',inp('no',x.note))}
+ ${field('PENDÊNCIA IMPORTADA (SE APLICÁVEL)','npending',`<select id="npending"><option value="">NENHUMA</option>${db.pending.filter(p=>!p.resolved||p.id===x.pendingId).map(p=>'<option value="'+esc(p.id)+'" '+(p.id===x.pendingId?'selected':'')+'>'+esc(p.supplier)+' — '+money(p.value)+'</option>').join('')}</select>`)}
+ ${field('COMPRA DE BOVINOS?','nbov',sel('nbov',['NÃO','SIM'],isBovine?'SIM':'NÃO'))}
+ </div>
+ <div class="cpBovine" id="nbovPanel" hidden><h3>CADASTRO DE COMPRA DE BOVINOS</h3>
+ ${linked?'<p class="green"><b>COMPRA JÁ VINCULADA.</b> A confirmação mantém o lote existente e o documento fiscal como OK. Alterações dos dados do lote são feitas no módulo Compras.</p>':''}
+ <div id="nbovOptions" ${linked?'hidden':''}>
+ ${field('DESTINO DA COMPRA','nbovMode',choice('nbovMode',[['','SELECIONE'],['NEW','CADASTRAR NOVA COMPRA'],['EXISTING','VINCULAR COMPRA EXISTENTE']],'') )}
+ <div id="nbovExisting" hidden><div class="cpgrid">${field('BUSCAR COMPRA','nbovSearch',inp('nbovSearch',x.supplier,'search','placeholder="Origem, categoria, data ou quantidade"'))}
+ ${field('COMPRA EXISTENTE','nbovLot','<select id="nbovLot"><option value="">CONSULTANDO...</option></select>')}</div><p id="nbovExistingInfo" class="cpnote"></p></div>
+ <div id="nbovNew" hidden><div class="cpgrid">
+ ${field('LOCALIDADE (OPCIONAL)','nbLocal',choice('nbLocal',locals,''))}
+ ${field('DATA DA COMPRA *','nbDate',inp('nbDate',x.date,'date'))}
+ ${field('DATA DA CHEGADA','nbArrival',inp('nbArrival','','date'))}
+ ${field('QUANTIDADE DE ANIMAIS *','nbQty',inp('nbQty','','number','min="1" step="1"'))}
+ ${field('ORIGEM DA COMPRA *','nbOrigin',inp('nbOrigin',x.supplier))}
+ ${field('SEXO','nbSex',inp('nbSex',''))}
+ ${field('VALOR POR ANIMAL R$ *','nbPrice',inp('nbPrice','','number','min="0" step="0.01"'))}
+ ${field('COMISSÃO POR ANIMAL R$','nbCommission',inp('nbCommission',0,'number','min="0" step="0.01"'))}
+ ${field('TIPO DE FRETE','nbFreightType',choice('nbFreightType',[['TERCEIRIZADO','TERCEIRIZADO'],['PROPRIO','PRÓPRIO']],'TERCEIRIZADO'))}
+ ${field('FRETE POR ANIMAL R$','nbFreight',inp('nbFreight',0,'number','min="0" step="0.01"'))}
+ ${field('CAMINHÃO PRÓPRIO','nbTruck',choice('nbTruck',trucks,''))}
+ ${field('FATURAMENTO FRETE PRÓPRIO R$','nbRevenue',inp('nbRevenue','','number','readonly'))}
+ ${field('CATEGORIA','nbCategory',inp('nbCategory',''))}
+ ${field('IDADE','nbAge',inp('nbAge',''))}
+ ${field('MARCA','nbBrand',inp('nbBrand',''))}
+ ${field('GTA RECEBIDA?','nbGta',sel('nbGta',['NÃO','SIM'],'NÃO'))}
+ </div><div class="cpactions"><button type="button" id="nbUseNF">SUGERIR VALOR UNITÁRIO (NF ÷ QUANTIDADE)</button></div>
+ <p id="nbTotal" class="cpnote"></p><p class="cpnote">Confirme se o valor da NF corresponde somente aos animais antes de usar a sugestão. Frete e comissão são lançados por cabeça, separadamente. A compra ficará NÃO PROCESSADA; nenhum animal será inserido no estoque.</p>
+ <p class="cpnote">Ao salvar, a compra será cadastrada no sistema de produção e a NF será registrada no IR em conjunto.</p></div></div></div>
+ <p class="cpnote">Vincule todas as parcelas desta nota. O valor fiscal será contado uma única vez no IR.</p>
+ ${field('BUSCAR CONTAS PARA VINCULAR','nsearch',inp('nsearch',a?.supplier||x.supplier,'search'))}<div id="nlinks" class="cplinklist"></div><p id="nsummary" class="cpnote"></p>
+ <div class="cpright"><button type="button" id="cancel">CANCELAR</button><button class="primary" id="nbSave">CONFIRMAR NF</button></div></form>`);
+ if(linked)$('nbov').disabled=true;
+ let lotRows=null,lotLoading=false,lotError='';
+ async function loadLots(){
+   if(lotLoading||lotRows)return;lotLoading=true;lotError='';renderLots();
+   try{
+     const list=[];
+     for(let i=0;;i+=500){const r=await supa.from('entradas_lotes').select('id,origem_compra,data_compra,quantidade_animais,valor_compra,categoria,localizacao,nf_recebida').order('data_compra',{ascending:false}).order('id').range(i,i+499);if(r.error)throw r.error;list.push(...r.data);if(r.data.length<500)break}
+     lotRows=list;
+   }catch(e){lotError='NÃO FOI POSSÍVEL CONSULTAR AS COMPRAS: '+(e.message||e);}
+   finally{lotLoading=false;if($('nbovLot'))renderLots()}
+ }
+ function renderLots(){
+  const el=$('nbovLot');if(!el)return;
+  const old=el.value,q=norm(val('nbovSearch'));
+  const list=(lotRows||[]).filter(r=>norm([r.origem_compra,r.categoria,dt(r.data_compra),r.data_compra,r.quantidade_animais,r.localizacao].join(' ')).includes(q)||r.id===old);
+  el.innerHTML='<option value="">'+(lotLoading?'CONSULTANDO...':lotError?'ERRO NA CONSULTA':list.length?'SELECIONE A COMPRA':'NENHUMA COMPRA ENCONTRADA')+'</option>'+list.map(r=>'<option value="'+esc(r.id)+'">'+esc([dt(r.data_compra),r.origem_compra,(r.quantidade_animais??'?')+' CAB.',r.categoria||''].join(' · '))+'</option>').join('');
+  if(list.some(r=>r.id===old))el.value=old;
+  $('nbovExistingInfo').textContent=lotError||(lotLoading?'Aguarde a consulta.':list.length+' compra(s) encontrada(s). Limpe ou altere a busca para consultar todas.');
+  if(el.value)lotInfo();
+ }
+ function lotInfo(){const r=(lotRows||[]).find(z=>z.id===val('nbovLot'));if(r)$('nbovExistingInfo').textContent='COMPRA: '+(r.valor_compra==null?'VALOR NÃO INFORMADO':money(Math.round(Number(r.valor_compra)*100))+' POR ANIMAL')+' · NF '+(r.nf_recebida?'JÁ RECEBIDA':'PENDENTE')+' · O LOTE NÃO SERÁ DUPLICADO.';}
+ function recalc(){
+  const qty=Number(val('nbQty')),price=Number(val('nbPrice')),commission=Number(val('nbCommission')),freight=Number(val('nbFreight')),own=val('nbFreightType')==='PROPRIO';
+  $('nbTruck').closest('.cpfield').hidden=!own;$('nbRevenue').closest('.cpfield').hidden=!own;
+  $('nbRevenue').value=own?(Math.round(qty*freight*100)/100).toFixed(2):'';
+  $('nbTotal').textContent=qty>0&&val('nbPrice')?'TOTAL DOS ANIMAIS: '+money(Math.round(qty*price*100))+' · COMISSÃO: '+money(Math.round(qty*commission*100))+' · FRETE: '+money(Math.round(qty*freight*100)):'INFORME QUANTIDADE E VALOR POR ANIMAL.';
+ }
+ function showBov(){
+  const yes=val('nbov')==='SIM',m=val('nbovMode');$('nbovPanel').hidden=!yes;
+  $('nbovNew').hidden=!(yes&&!linked&&m==='NEW');$('nbovExisting').hidden=!(yes&&!linked&&m==='EXISTING');
+  $('nbSave').textContent=yes?'CONFIRMAR NF E '+(linked||m==='EXISTING'?'VINCULAR COMPRA':'CADASTRAR COMPRA'):'CONFIRMAR NF';
+  if(yes&&m==='EXISTING'&&!linked){loadLots();renderLots()} recalc();
+ }
+ $('nbov').onchange=showBov;$('nbovMode').onchange=showBov;
+ $('nbovSearch').oninput=renderLots;$('nbovLot').onchange=lotInfo;
+ for(const id of ['nbQty','nbPrice','nbCommission','nbFreight','nbFreightType'])$(id).oninput=recalc;
+ $('nbFreightType').onchange=recalc;
+ $('ns').onchange=()=>{if(!val('nbOrigin')||val('nbOrigin')===x.supplier)$('nbOrigin').value=val('ns');$('nbovSearch').value=val('ns');if(lotRows)renderLots()};
+ $('nd').onchange=()=>{if(!val('nbDate')||val('nbDate')===x.date)$('nbDate').value=val('nd')};
+ $('nbUseNF').onclick=()=>{const qty=Number(val('nbQty')),v=Number(val('nv'));if(!Number.isSafeInteger(qty)||qty<1||!(v>0)){alert('Informe a quantidade e o valor da NF.');return;}$('nbPrice').value=(v/qty).toFixed(2);recalc()};
+ showBov();
+ const summary=()=>{$('nsummary').textContent=selected.size+' conta(s) vinculada(s) · '+money(sum(db.accounts.filter(a=>selected.has(a.id)),'value'))};
+ const list=()=>{let q=norm(val('nsearch'));let rows=db.accounts.filter(a=>selected.has(a.id)||norm(a.supplier+' '+a.ref+' '+a.desc).includes(q));$('nlinks').innerHTML=rows.map(a=>`<label><input type="checkbox" data-id="${esc(a.id)}" ${selected.has(a.id)?'checked':''}> ${esc(a.supplier)} · ${esc(a.ref)}${parcelLabel(a)?' · '+esc(parcelLabel(a)):''} · ${dt(a.due)} · ${money(a.value)}</label>`).join('');$('nlinks').querySelectorAll('input').forEach(b=>b.onchange=()=>{if(b.checked)selected.add(b.dataset.id);else selected.delete(b.dataset.id);summary()});summary()};
+ $('nsearch').oninput=list;list();$('cancel').onclick=close;
+ $('cpform').onsubmit=e=>{
+  e.preventDefault();if(busy)return;
+  let y={...x,supplier:val('ns').toUpperCase(),num:val('nn'),date:val('nd'),value:cval(val('nv')),note:val('no'),pendingId:val('npending'),links:[...selected],isBovine:val('nbov')==='SIM'};
+  if(!y.supplier||!y.num||!validDue(y.date)||!(y.value>0))return;
+  if(db.notes.some(f=>f.id!==y.id&&norm(f.supplier)===norm(y.supplier)&&nfNumberKey(f.num)===nfNumberKey(y.num))){alert('NF já cadastrada para este fornecedor. Abra VER NF na conta já vinculada.');return}
+  const selectedLots=[...new Set([...cpAccountLotIds(db.accounts.filter(z=>selected.has(z.id))),...(linked?[linked]:[])])];
+  if(selectedLots.length>1){alert('As contas selecionadas pertencem a compras diferentes. Confirme a NF pela conta da compra correspondente.');return;}
+  if(selectedLots.length===1&&!linked){alert('Uma conta vinculada já possui compra cadastrada. Abra a confirmação de NF por essa conta para reutilizar o lote existente.');return;}
+  let integration=null;
+  if(y.isBovine){
+   let lotId=linked,purchase=null,m=val('nbovMode');
+   if(!lotId&&m==='EXISTING'){
+    lotId=val('nbovLot');if(!lotId||!(lotRows||[]).some(r=>r.id===lotId)){alert('Selecione a compra existente.');return;}
+   }else if(!lotId&&m==='NEW'){
+    const qty=Number(val('nbQty')),price=Number(val('nbPrice')),commission=Number(val('nbCommission')||0),freight=Number(val('nbFreight')||0),own=val('nbFreightType')==='PROPRIO';
+    if(!validDue(val('nbDate'))||!val('nbOrigin')||!Number.isSafeInteger(qty)||qty<1||!val('nbPrice')||![price,commission,freight].every(v=>Number.isFinite(v)&&v>=0)||(own&&!val('nbTruck'))){alert('Confira a data, origem, quantidade, valor por animal, frete e caminhão.');return;}
+    lotId=globalThis.crypto.randomUUID();
+    purchase={localizacao:val('nbLocal')||null,data_compra:val('nbDate'),data_chegada:val('nbArrival')||null,quantidade_animais:qty,origem_compra:val('nbOrigin').toUpperCase(),sexo:val('nbSex').toUpperCase(),valor_compra:price,comissao:commission,frete:freight,categoria:val('nbCategory').toUpperCase(),idade:val('nbAge').toUpperCase(),marca:val('nbBrand').toUpperCase(),tipo_frete:val('nbFreightType'),caminhao_frete_id:own?Number(val('nbTruck')):null,gta_recebida:val('nbGta')==='SIM'};
+   }else if(!lotId){alert('Escolha criar uma compra ou vincular uma compra existente.');return;}
+   y.purchaseId=lotId;integration={noteId:y.id,lotId,purchase};
+  }
+  if(y.links.length&&sum(db.accounts.filter(a=>selected.has(a.id)),'value')!==y.value&&!confirm('A soma das contas difere do valor fiscal. Confirmar vínculo mesmo assim?'))return;
+  if(integration?.purchase&&!confirm('Confirmar a NF e cadastrar esta compra de bovinos no sistema? Nenhum animal será incluído no estoque.'))return;
+  if(n)Object.assign(n,y);else db.notes.push(y);
+  if(integration)for(const account of db.accounts.filter(z=>selected.has(z.id)))account.purchaseId=integration.lotId;
+  for(const p of db.pending){const notes=db.notes.filter(z=>z.pendingId===p.id);p.resolved=notes.length>0&&sum(notes,'value')===p.value}
+  close();save(integration);
+ };
+}
+
+function renderIR(){let rows=db.notes.filter(n=>dateMatch(n.date)&&matches(n.supplier+' '+n.num+' '+n.note)&&(status==='TODOS'||(status==='VINCULADAS'?n.links.length:!n.links.length))).sort((a,b)=>a.date.localeCompare(b.date)||a.supplier.localeCompare(b.supplier)||String(a.num).localeCompare(String(b.num),"pt-BR",{numeric:true}));$('cpkpis').innerHTML=kpi('NFs NO PERÍODO',rows.length)+kpi('VALOR FISCAL',money(sum(rows,'value')),'green')+kpi('SEM VÍNCULO FINANCEIRO',rows.filter(n=>!n.links.length).length,'amber')+kpi('PENDÊNCIAS IMPORTADAS (GERAL)',money(sum(db.pending.filter(p=>!p.resolved),'value')),'red');$('cpactions').innerHTML='';pager(rows.length);$('cpbody').innerHTML='<div class="cpscroll"><table style="min-width:750px"><thead><tr><th>NF</th><th>EMISSÃO</th><th>FORNECEDOR</th><th>VALOR FISCAL</th><th>VALOR VINCULADO</th></tr></thead><tbody>'+rows.slice(page*size,(page+1)*size).map(n=>`<tr><td><b>${esc(n.num)}</b></td><td>${dt(n.date)}</td><td>${esc(n.supplier)}</td><td class="num">${money(n.value)}</td><td>${n.links.length?`<span class="green">${money(sum(db.accounts.filter(a=>n.links.includes(a.id)),'value'))}</span>`:'<span class="amber">A CONFERIR</span>'}</td></tr>`).join('')+'</tbody></table></div>';bindRows();$('cppending').innerHTML=`<div class="cppanel"><h2>NF PENDENTE — LISTA IMPORTADA (SEM DATA DE EMISSÃO)</h2><p class="cpnote">Valores informativos, não somados ao IR nem às contas a pagar. Confirme o vínculo quando a nota chegar.</p><div class="cpscroll" style="max-height:250px"><table style="min-width:480px"><thead><tr><th>FORNECEDOR</th><th>VALOR PENDENTE</th><th>SITUAÇÃO</th></tr></thead><tbody>${db.pending.map(p=>`<tr><td>${esc(p.supplier)}</td><td class="num">${money(p.value)}</td><td>${p.resolved?'CONFERIDA':'AGUARDANDO NF'}</td></tr>`).join('')}</tbody></table></div></div>`}
+$('cpbackup').onclick=()=>{let b=new Blob([JSON.stringify(db,null,2)],{type:'application/json'}),url=URL.createObjectURL(b),a=document.createElement('a');a.href=url;a.download='CONTROLE_PARTICULAR_BACKUP_'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+
+$('cpreload').onclick=()=>{if(!busy)cpLoad()};
+})();
 </script>
 </body></html>

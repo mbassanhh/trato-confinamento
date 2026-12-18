@@ -11657,7 +11657,39 @@ function nfEdit(n,aid,extraLinks=[]){
  };
 }
 
-function renderIR(){let rows=db.notes.filter(n=>dateMatch(n.date)&&matches(n.supplier+' '+n.num+' '+n.note)&&(status==='TODOS'||(status==='VINCULADAS'?n.links.length:!n.links.length))).sort((a,b)=>a.date.localeCompare(b.date)||a.supplier.localeCompare(b.supplier)||String(a.num).localeCompare(String(b.num),"pt-BR",{numeric:true}));$('cpkpis').innerHTML=kpi('NFs NO PERÍODO',rows.length)+kpi('VALOR FISCAL',money(sum(rows,'value')),'green')+kpi('SEM VÍNCULO FINANCEIRO',rows.filter(n=>!n.links.length).length,'amber')+kpi('PENDÊNCIAS IMPORTADAS (GERAL)',money(sum(db.pending.filter(p=>!p.resolved),'value')),'red');$('cpactions').innerHTML='';pager(rows.length);$('cpbody').innerHTML='<div class="cpscroll"><table style="min-width:750px"><thead><tr><th>NF</th><th>EMISSÃO</th><th>FORNECEDOR</th><th>VALOR FISCAL</th><th>VALOR VINCULADO</th></tr></thead><tbody>'+rows.slice(page*size,(page+1)*size).map(n=>`<tr><td><b>${esc(n.num)}</b></td><td>${dt(n.date)}</td><td>${esc(n.supplier)}</td><td class="num">${money(n.value)}</td><td>${n.links.length?`<span class="green">${money(sum(db.accounts.filter(a=>n.links.includes(a.id)),'value'))}</span>`:'<span class="amber">A CONFERIR</span>'}</td></tr>`).join('')+'</tbody></table></div>';bindRows();$('cppending').innerHTML=`<div class="cppanel"><h2>NF PENDENTE — LISTA IMPORTADA (SEM DATA DE EMISSÃO)</h2><p class="cpnote">Valores informativos, não somados ao IR nem às contas a pagar. Confirme o vínculo quando a nota chegar.</p><div class="cpscroll" style="max-height:250px"><table style="min-width:480px"><thead><tr><th>FORNECEDOR</th><th>VALOR PENDENTE</th><th>SITUAÇÃO</th></tr></thead><tbody>${db.pending.map(p=>`<tr><td>${esc(p.supplier)}</td><td class="num">${money(p.value)}</td><td>${p.resolved?'CONFERIDA':'AGUARDANDO NF'}</td></tr>`).join('')}</tbody></table></div></div>`}
+function renderIR(){let rows=db.notes.filter(n=>dateMatch(n.date)&&matches(n.supplier+' '+n.num+' '+n.note)&&(status==='TODOS'||(status==='VINCULADAS'?n.links.length:!n.links.length))).sort((a,b)=>a.date.localeCompare(b.date)||a.supplier.localeCompare(b.supplier)||String(a.num).localeCompare(String(b.num),"pt-BR",{numeric:true}));$('cpkpis').innerHTML=kpi('NFs NO PERÍODO',rows.length)+kpi('VALOR FISCAL',money(sum(rows,'value')),'green')+kpi('SEM VÍNCULO FINANCEIRO',rows.filter(n=>!n.links.length).length,'amber')+ '<div class="cpkpi" id="cpPendKpi"><small>COMPRAS SEM NF NO MÊS</small><strong class="red">—</strong></div>' ;$('cpactions').innerHTML='';pager(rows.length);$('cpbody').innerHTML='<div class="cpscroll"><table style="min-width:750px"><thead><tr><th>NF</th><th>EMISSÃO</th><th>FORNECEDOR</th><th>VALOR FISCAL</th><th>VALOR VINCULADO</th></tr></thead><tbody>'+rows.slice(page*size,(page+1)*size).map(n=>`<tr><td><b>${esc(n.num)}</b></td><td>${dt(n.date)}</td><td>${esc(n.supplier)}</td><td class="num">${money(n.value)}</td><td>${n.links.length?`<span class="green">${money(sum(db.accounts.filter(a=>n.links.includes(a.id)),'value'))}</span>`:'<span class="amber">A CONFERIR</span>'}</td></tr>`).join('')+'</tbody></table></div>';bindRows();renderPendingPurchases();}
+
+let cpPendingMonth=currentMonth(),cpPendingRequest=0;
+function cpPurchaseCents(r){const q=Number(r.quantidade_animais),v=Number(r.valor_compra);return r.quantidade_animais==null||r.valor_compra==null||!Number.isFinite(q)||!Number.isFinite(v)?null:Math.round(q*v*100)}
+function cpPendingSupplier(v){return norm(v).trim().replace(/\s+/g,' ')}
+function cpPendingUnmatched(importados,compras){
+ return importados.filter(p=>!p.resolved&&!compras.some(r=>cpPendingSupplier(r.origem_compra)===cpPendingSupplier(p.supplier)&&cpPurchaseCents(r)===p.value)&&!(()=>{const same=compras.filter(r=>cpPendingSupplier(r.origem_compra)===cpPendingSupplier(p.supplier));return same.length>0&&same.every(r=>cpPurchaseCents(r)!==null)&&same.reduce((t,r)=>t+cpPurchaseCents(r),0)===p.value})());
+}
+async function renderPendingPurchases(){
+ const box=$('cppending'),request=++cpPendingRequest,session=loadToken;if(!box||!db)return;
+ box.innerHTML='<div class="cppanel"><div class="cphead"><h2>COMPRAS SEM NOTA FISCAL</h2><div class="cpactions">'+field('MÊS DA COMPRA','cpPendingMonth',inp('cpPendingMonth',cpPendingMonth,'month'))+'<button type="button" id="cpPendingNow">MÊS ATUAL</button><button type="button" id="cpPendingRefresh">ATUALIZAR</button></div></div><div id="cpPendingRows" aria-live="polite">Consultando compras...</div></div>';
+ const change=()=>{cpPendingMonth=val('cpPendingMonth')||currentMonth();renderPendingPurchases()};
+ $('cpPendingMonth').onchange=change;$('cpPendingNow').onclick=()=>{cpPendingMonth=currentMonth();renderPendingPurchases()};$('cpPendingRefresh').onclick=change;
+ const valid=()=>request===cpPendingRequest&&session===loadToken&&tab==='CONTROLE IR'&&db&&$('cpPendingRows');
+ try{
+  const compras=[];
+  for(let offset=0;;offset+=500){
+   const r=await supa.from('entradas_lotes').select('id,data_compra,origem_compra,categoria,quantidade_animais,valor_compra,nf_recebida').or('nf_recebida.is.null,nf_recebida.eq.false').order('data_compra',{ascending:true}).order('id').range(offset,offset+499);
+   if(r.error)throw r.error;if(!valid())return;compras.push(...(r.data||[]));if((r.data||[]).length<500)break;
+  }
+  if(!valid())return;
+  const abertas=compras.filter(r=>r.nf_recebida!==true),rows=abertas.filter(r=>String(r.data_compra||'').slice(0,7)===cpPendingMonth);
+  const qtd=rows.reduce((t,r)=>t+(Number(r.quantidade_animais)||0),0),vals=rows.map(cpPurchaseCents),total=vals.reduce((t,v)=>t+(v??0),0),hasMissing=vals.some(v=>v===null);
+  const k=$('cpPendKpi');if(k)k.querySelector('strong').textContent=String(rows.length);
+  const td=(r)=>cpPurchaseCents(r)===null?'A CONFERIR':money(cpPurchaseCents(r));
+  let html='<p class="cpnote"><b>'+rows.length+' COMPRA(S) · '+qtd+' ANIMAIS · '+(hasMissing?'TOTAL CONHECIDO: ':'TOTAL: ')+money(total)+'</b> · Valores das compras, sem duplicar IR ou contas a pagar.</p>';
+  html+=rows.length?'<div class="cpscroll"><table style="min-width:650px"><thead><tr><th>DATA DA COMPRA</th><th>FORNECEDOR</th><th>CATEGORIA</th><th>QTD</th><th>VALOR DA COMPRA</th><th>SITUAÇÃO</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+dt(r.data_compra)+'</td><td>'+esc(r.origem_compra)+'</td><td>'+esc(r.categoria||'—')+'</td><td>'+esc(r.quantidade_animais??'—')+'</td><td class="num">'+td(r)+'</td><td class="amber">AGUARDANDO NF</td></tr>').join('')+'</tbody></table></div>':'<p class="green">NENHUMA COMPRA SEM NF NESTE MÊS.</p>';
+  const avulsas=cpPendingUnmatched(db.pending,abertas);
+  if(avulsas.length)html+='<h3>PENDÊNCIAS IMPORTADAS SEM DATA</h3><p class="cpnote">Sem correspondência exata entre as compras pendentes. Fora dos totais do mês.</p><div class="cpscroll"><table><thead><tr><th>FORNECEDOR</th><th>VALOR</th><th>SITUAÇÃO</th></tr></thead><tbody>'+avulsas.map(p=>'<tr><td>'+esc(p.supplier)+'</td><td class="num">'+money(p.value)+'</td><td class="amber">A CONFERIR</td></tr>').join('')+'</tbody></table></div>';
+  $('cpPendingRows').innerHTML=html;
+ }catch(e){if(valid())$('cpPendingRows').textContent='Não foi possível consultar compras: '+(e.message||e);}
+}
+
 $('cpbackup').onclick=()=>{let b=new Blob([JSON.stringify(db,null,2)],{type:'application/json'}),url=URL.createObjectURL(b),a=document.createElement('a');a.href=url;a.download='CONTROLE_PARTICULAR_BACKUP_'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
 
 $('cpreload').onclick=()=>{if(!busy)cpLoad()};

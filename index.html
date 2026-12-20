@@ -5127,15 +5127,12 @@ async function tgHomCarregarFicha(){
    if(Math.abs(bruto-calculado)>0.1)tgHomOfflineAviso='PREVISÃO MANUAL OFICIAL APLICADA; LEITURA ORIGINAL DIFERE '+Math.round(calculado-bruto)+' KG';
   }
   const cargas=[0,1,2,3].map(i=>locais.reduce((t,r)=>t+Number(r.divisao[i]||0),0));
-  if(!Number.isFinite(sobra)||sobra<0)throw Error('SOBRA DA FICHA INVÁLIDA.');
-  // A sobra recebida pertence somente à carga 1. Após sua gravação a grade
-  // apresenta apenas o saldo pendente, que pode ser zero no fechamento do dia.
+  if(!Number.isFinite(sobra)||sobra<0||sobra>cargas.reduce((a,b)=>a+b,0))throw Error('SOBRA DA FICHA INVÁLIDA.');
+  // A sobra recebida pertence somente à carga 1. Se já gravada, não
+  // transferir o desconto para cargas futuras (grade pendente tem trato 1 zero).
   const carga1Oficial=await supa.from('tratos_carregamentos').select('id').eq('data_trato',dia).eq('sistema',sistemaSolicitado).eq('carga','1').limit(1);
   if(carga1Oficial.error)throw carga1Oficial.error;
-  if(!(carga1Oficial.data||[]).length){
-   if(sobra>cargas.reduce((a,b)=>a+b,0))throw Error('SOBRA DA FICHA INVÁLIDA.');
-   cargas[0]=Math.max(0,cargas[0]-sobra);
-  }
+  if(!(carga1Oficial.data||[]).length){cargas[0]=Math.max(0,cargas[0]-sobra);}
 
   const ingredientes=trOrdenarIngredientes(itens.map(i=>({nome:insumos.get(String(i.insumo_id))||String(i.insumo_id),id:String(i.insumo_id),frac:Number(i.batida_kg??i.quantidade_mn??0)/receita})));
   const planos={};
@@ -5485,14 +5482,14 @@ function tgHomLog(tipo,detalhes){
 
 function tgHomOfflineStatus(){
  const area=document.getElementById('tgOfflineStatus');if(!area)return;
- const fila=tgProdFilaLer(),ativas=tgProdFilaDiaSistema(),n=ativas.length,outras=fila.filter(x=>!ativas.some(a=>a.chave===x.chave));
+ const fila=tgProdFilaLer(),n=fila.length;
  area.replaceChildren();
  const resumo=document.createElement('span');
- resumo.textContent=(navigator.onLine?'REDE DISPONÍVEL':'SEM INTERNET')+' · '+n+' PENDÊNCIA(S) DE HOJE'+(tgSistema?' · '+tgSistema:'')+(tgHomOfflineAviso?' · AVISO DE PREVISÃO':'');
+ resumo.textContent=(navigator.onLine?'REDE DISPONÍVEL':'SEM INTERNET')+' · '+n+' ETAPA(S) PENDENTE(S) NO SUPABASE'+(tgHomOfflineAviso?' · PREVISÃO EM CACHE':'');
  area.appendChild(resumo);
  area.style.color=(n||!navigator.onLine)?'#a32320':'#225d45';
  if(n){area.style.border='2px solid #a32320';area.style.padding='10px';resumo.textContent+=' · NÃO CONFIRMADO NO BANCO';}else{area.style.border='';area.style.padding='';}
- if(fila.length){
+ if(n){
   const botao=document.createElement('button');
   botao.type='button';botao.textContent=tgProdEmCurso?'SINCRONIZANDO...':'SINCRONIZAR PENDÊNCIAS';
   botao.disabled=tgProdEmCurso;
@@ -5505,12 +5502,6 @@ function tgHomOfflineStatus(){
   aviso.textContent='PENDENTE NO SUPABASE: '+tgProdUltimoErro+' — NÃO REPITA O LANÇAMENTO';
   area.appendChild(aviso);
  }
- if(outras.length){
-  const aviso=document.createElement('details');aviso.style.cssText='margin-top:8px;color:#f3e4be;font-size:12px;text-align:left';
-  const sum=document.createElement('summary');sum.textContent=outras.length+' PENDÊNCIA(S) DE OUTRA DATA OU SISTEMA — NÃO BLOQUEIAM O ATUAL';aviso.appendChild(sum);
-  for(const x of outras){const linha=document.createElement('div');linha.style.margin='6px 0';linha.textContent=tgProdContexto(x)+' — '+(tgProdErrosPorChave.get(x.chave)||'AGUARDANDO CONFERÊNCIA');aviso.appendChild(linha);}
-  area.appendChild(aviso);
- }
 }
 window.addEventListener('online',tgHomOfflineStatus);
 window.addEventListener('offline',tgHomOfflineStatus);
@@ -5519,10 +5510,6 @@ document.addEventListener('DOMContentLoaded',tgHomOfflineStatus);
 
 // TRATOS MÓVEL: fila persistente e conferência por etapa. Não altera os demais módulos.
 const TG_PROD_KEY='tg_tratos_pendentes_v2';let tgProdEmCurso=false;let tgProdUltimoErro='';
-const tgProdErrosPorChave=new Map();
-function tgProdGrupo(x){return [x.dia,x.sistema].join('|');}
-function tgProdFilaDiaSistema(){return tgProdFilaLer().filter(x=>x.dia===tgHomDia()&&(!tgSistema||x.sistema===tgSistema));}
-function tgProdContexto(x){return String(x.dia||'').split('-').reverse().join('/')+' · '+String(x.sistema||'')+' · '+({ingredientes:'CARREGAMENTO',currais:'DISTRIBUIÇÃO',nota_semi:'NOTA SEMI',sobra:'SOBRA'}[x.etapa]||x.etapa)+(x.n?' '+x.n:'');}
 function tgProdFilaLer(){try{return JSON.parse(localStorage.getItem(TG_PROD_KEY)||'[]')}catch(e){return []}}
 function tgProdFilaGravar(f){localStorage.setItem(TG_PROD_KEY,JSON.stringify(f));}
 function tgProdFilaAdicionar(n,d){
@@ -5568,41 +5555,11 @@ function tgProdRecuperarNotas(){
  }
  tgProdFilaGravar(fila);tgHomOfflineStatus();
 }
-// Dia fechado: só comparar por leitura, nunca escrever.
-function tgProdPesoIgual(a,b,tol=.001){return a!=null&&a!==''&&b!=null&&b!==''&&Number.isFinite(Number(a))&&Number.isFinite(Number(b))&&Math.abs(Number(a)-Number(b))<=tol;}
-async function tgProdConferirFechado(x){
- if(x.etapa==='nota_semi'){
-  const p=x.nota;if(!p)return false;
-  const r=await supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',p.data_leitura).eq('sistema',p.sistema).eq('localizacao',p.localizacao);
-  if(r.error)throw r.error;return (r.data||[]).length===1&&r.data[0].motivo===p.motivo;
- }
- if(x.etapa==='sobra'){
-  const r=await supa.from('tratos_ajustes_df').select('quantidade_kg').eq('data_referencia',x.dia).eq('sistema',x.sistema).eq('tipo','SOBRA_VAGAO');
-  if(r.error)throw r.error;return (r.data||[]).length===1&&tgProdPesoIgual(r.data[0].quantidade_kg,x.peso);
- }
- if(!Array.isArray(x.itens)||!x.itens.length)return false;
- if(x.etapa==='ingredientes'){
-  const q=await supa.from('tratos_carregamentos').select('id,carregado_kg,tratos_carregamento_ingredientes(insumo_id,carregado_kg)').eq('data_trato',x.dia).eq('sistema',x.sistema).eq('carga',String(x.n));
-  if(q.error)throw q.error;if((q.data||[]).length!==1)return false;
-  const c=q.data[0],a=c.tratos_carregamento_ingredientes||[];
-  return a.length===x.itens.length&&tgProdPesoIgual(c.carregado_kg,x.itens.reduce((t,i)=>t+Number(i.realizado),0),.01)&&x.itens.every(i=>{const f=a.filter(v=>String(v.insumo_id)===String(i.id));return f.length===1&&tgProdPesoIgual(f[0].carregado_kg,i.realizado,.01);});
- }
- if(x.etapa==='currais'){
-  const campo='trato_'+Number(x.n);if(!/^trato_[1-4]$/.test(campo))return false;
-  const q=await supa.from('tratos_realizados').select('localizacao,'+campo).eq('data_trato',x.dia).eq('sistema',x.sistema);
-  if(q.error)throw q.error;
-  return x.itens.every(i=>{const f=(q.data||[]).filter(v=>tgProdNome(v.localizacao)===tgProdNome(i.nome));return f.length===1&&tgProdPesoIgual(f[0][campo],i.realizado);});
- }return false;
-}
 async function tgProdEnviar(x){
  if(perfilLogado!=='TRATADOR'||typeof supa==='undefined')throw Error('LOGIN DO TRATADOR NECESSÁRIO');
  if(x.dia>tgHomDia())throw Error('DATA FUTURA');
  const fechado=await supa.from('tratos_fechamentos').select('sistema').eq('data_trato',x.dia).eq('sistema',x.sistema);
- if(fechado.error)throw fechado.error;
- if(fechado.data.length){
-  if(await tgProdConferirFechado(x))return;
-  const e=Error('SISTEMA FECHADO — PENDÊNCIA PRESERVADA PARA CONFERÊNCIA ADMINISTRATIVA');e.code='TG_DIA_FECHADO';throw e;
- }
+ if(fechado.error)throw fechado.error;if(fechado.data.length)throw Error('SISTEMA FECHADO');
  if(x.etapa==='nota_semi'){
   const p=x.nota;
   const r=await supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',p.data_leitura).eq('sistema',p.sistema).eq('localizacao',p.localizacao);if(r.error)throw r.error;
@@ -5652,39 +5609,25 @@ async function tgProdEnviar(x){
  }
  throw Error('ETAPA DESCONHECIDA');
 }
-// Priorizar o dia atual; não bloquear outros sistemas ou datas por uma pendência.
 async function tgProdSincronizar(){
- if(perfilLogado!=='TRATADOR'||tgProdEmCurso||!navigator.onLine){tgHomOfflineStatus();return;}
- tgProdRecuperarNotas();
- if(!tgProdFilaLer().length){tgProdUltimoErro='';tgHomOfflineStatus();return;}
+ if(!tgProdEmCurso&&perfilLogado==='TRATADOR')tgProdRecuperarNotas();
+ if(tgProdEmCurso||!navigator.onLine||!tgProdFilaLer().length){tgHomOfflineStatus();return;}
  tgProdEmCurso=true;tgProdUltimoErro='';tgHomOfflineStatus();let distribuicaoConfirmada=false;
- const tentadas=new Set(),gruposBloqueados=new Set();
  try{
-  while(navigator.onLine){
-   const fila=tgProdFilaLer(),hoje=tgHomDia();
-   const x=fila.map((v,i)=>({v,i})).filter(({v})=>!tentadas.has(v.chave)&&!gruposBloqueados.has(tgProdGrupo(v)))
-     .sort((a,b)=>Number(b.v.dia===hoje)-Number(a.v.dia===hoje)||a.i-b.i)[0]?.v;
-   if(!x)break;
-   tentadas.add(x.chave);
+  while(tgProdFilaLer().length){
+   const x=tgProdFilaLer()[0];
    try{
     await tgProdEnviar(x);
     if(x.etapa==='currais'&&x.dia===tgHomDia()&&x.sistema===tgSistema)distribuicaoConfirmada=true;
     if(x.etapa==='nota_semi'&&x.origem){const d=JSON.parse(localStorage.getItem(x.origem)||'null');if(d?.notasSemi){for(const k of Object.keys(d.notasSemi))if(d.notasSemi[k].localizacao===x.chave)delete d.notasSemi[k];localStorage.setItem(x.origem,JSON.stringify(d));}}
     tgProdFilaGravar(tgProdFilaLer().filter(v=>v.chave!==x.chave));
-    tgProdErrosPorChave.delete(x.chave);
    }catch(e){
-    tgProdErrosPorChave.set(x.chave,String(e.message||e));
-    // Fechado: cada reenvio pode ser conferido por leitura de modo independente.
-    // Outro erro: manter ordem e dependência das etapas daquele grupo.
-    if(e.code!=='TG_DIA_FECHADO')gruposBloqueados.add(tgProdGrupo(x));
+    tgProdUltimoErro=String(e.message||e);
+    break;
    }
   }
  }finally{
   tgProdEmCurso=false;
-  const restantes=tgProdFilaLer();
-  for(const k of tgProdErrosPorChave.keys())if(!restantes.some(x=>x.chave===k))tgProdErrosPorChave.delete(k);
-  const erroAtual=restantes.find(x=>x.dia===tgHomDia()&&(!tgSistema||x.sistema===tgSistema)&&tgProdErrosPorChave.has(x.chave));
-  tgProdUltimoErro=erroAtual?tgProdContexto(erroAtual)+': '+tgProdErrosPorChave.get(erroAtual.chave):'';
   if(distribuicaoConfirmada||tgMetasPendentes){tgMetasPendentes=true;await tgAtualizarMetas();}
   tgHomOfflineStatus();
   if(tgSistema&&tgHomFicha&&!document.getElementById('tgHomPeso'))tgHomRender();
@@ -5904,7 +5847,7 @@ function tgHomFinalizarRotaSemPendencia(){
  if(!d.planoCongelado.ingredientes.length||d.planoCongelado.ingredientes.some((x,j)=>tgHomItemPendente(x,j,d,'ingredientes')))return;
  d.fase='concluido';tgHomSalvar(d,n);tgMetasPendentes=true;tgProdFilaAdicionar(n,d);
  tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');tgHomRender();
- if(navigator.onLine){void tgProdSincronizar();if(!tgProdFilaDiaSistema().length)void tgAtualizarMetas();}
+ if(navigator.onLine){void tgProdSincronizar();if(!tgProdFilaLer().length)void tgAtualizarMetas();}
 }
 function tgHomRenderDistribuicao(n){tgHomRender();}
 async function tgHomVoltarCarregamento(){tgHomModo='carregamento';tgHomDistribuicaoSelecionada='';tgHomAtualizarOpcoes('');tgHomRender();if(navigator.onLine)await tgAtualizarMetas();}
@@ -9918,7 +9861,7 @@ function relLeilaoAtualImprimir(){
 (function(){
 const el=id=>document.getElementById(id);
 const n=v=>v===null||v===undefined||v===''?null:Number.isFinite(Number(v))?Number(v):null;
-// GMD da venda é a apuração histórica gravada; qtd_dias pode representar somente o ciclo de custo.
+// Peso inicial, dias e GMD da Visão do Abate usam o MESMO período completo. O GMD gravado no ciclo não é reutilizado nesta visão.
 // Dias completos: união cronológica dos ciclos documentados, sem somar períodos sobrepostos.
 const diasEntre=(ini,fim)=>{if(!ini||!fim)return null;const d=(Date.parse(String(fim).slice(0,10)+'T12:00:00Z')-Date.parse(String(ini).slice(0,10)+'T12:00:00Z'))/86400000;return Number.isFinite(d)&&d>=0?Math.round(d):null;};
 const diasPeriodo=(x,movs=[],saida)=>{
@@ -9932,9 +9875,35 @@ const diasPeriodo=(x,movs=[],saida)=>{
  const total=Math.max(ciclo??0,intervalo??0,(ciclo??0)+acumulado,(intervalo??ciclo??0)+extra);
  return total>0?total:null;
 };
-const pesoEntradaValido=x=>n(x.peso_entrada)>0;
-const entradasCompletas=rows=>rows.length>0&&rows.every(pesoEntradaValido);
-const gmdVenda=x=>{const salvo=n(x.gmd);if(salvo!==null)return salvo;if(!pesoEntradaValido(x))return null;const pe=n(x.peso_entrada),ps=n(x.peso_saida),dias=x.dias_periodo??diasPeriodo(x,[],x.data_saida);return pe!==null&&pe>0&&ps!==null&&ps>0&&dias!==null&&dias>0?(ps-pe)/dias:null;};
+// Uma pesagem inicial só é válida se sua data coincide exatamente com o início
+// do período que a coluna DIAS está exibindo. Não atribuir peso intermediário a dias anteriores.
+const apurarPeriodoAbate=(x,movs=[],saida)=>{
+ const fim=saida||x.data_saida;
+ const historico=movs.filter(v=>!v.data_movimentacao||diasEntre(v.data_movimentacao,fim)!==null);
+ const dias=diasPeriodo(x,historico,fim);
+ const candidatos=[
+  {data:x.data_chegada,peso:x.peso_chegada},
+  ...historico.map(v=>({data:v.data_entrada_origem,peso:v.peso_entrada_origem})),
+  {data:x.data_entrada,peso:x.peso_entrada}
+ ];
+ const inicial=dias>0?candidatos.find(v=>n(v.peso)>0&&diasEntre(v.data,fim)===dias):null;
+ const peso=inicial?n(inicial.peso):null,ps=n(x.peso_saida);
+ return {dias,peso,gmd:peso!==null&&ps>0&&dias>0?(ps-peso)/dias:null};
+};
+const prepararPeriodoAbate=(x,movs=[],saida)=>{const p=apurarPeriodoAbate(x,movs,saida);return {...x,dias_periodo:p.dias,peso_periodo:p.peso,gmd_periodo:p.gmd};};
+const gmdVenda=x=>n(x.gmd_periodo);
+async function movimentosAbatePorAnimal(ids,limite){
+ const mapa=new Map(),unicos=[...new Set(ids.filter(Boolean))];
+ for(let k=0;k<unicos.length;k+=100){
+  for(let ini=0;;ini+=500){
+   const mv=await supa.from('movimentacoes_animais').select('id,animal_id,destino,data_movimentacao,data_entrada_origem,dias_origem,peso_entrada_origem').in('animal_id',unicos.slice(k,k+100)).lte('data_movimentacao',limite).order('id').range(ini,ini+499);
+   if(mv.error)throw mv.error;
+   for(const v of mv.data||[]){const id=String(v.animal_id);if(!mapa.has(id))mapa.set(id,[]);mapa.get(id).push(v);}
+   if((mv.data||[]).length<500)break;
+  }
+ }
+ return mapa;
+}
 const gmdsValidos=rows=>rows.map(gmdVenda).filter(v=>v!==null&&Number.isFinite(v));
 const mediaGmd=rows=>{const v=gmdsValidos(rows);return v.length?v.reduce((t,g)=>t+g,0)/v.length:null;};
 const sum=(arr,k)=>arr.reduce((t,x)=>t+(n(x[k])||0),0);
@@ -9962,22 +9931,14 @@ window.visaoAbateCarregar=async function(){
  const pesagens=(p.data||[]).filter(x=>!ehLeilao(x.destino));
  const pesagensLeilao=new Set((p.data||[]).filter(x=>ehLeilao(x.destino)).map(x=>x.id));
  const ids=pesagens.map(x=>x.id);
- const campos='id,pesagem_id,localizacao,data_entrada,data_chegada,data_saida,dias_acumulados_confinamento,observacao,categoria,categoria_animal,peso_entrada,peso_saida,qtd_dias,gmd,valor_diaria,preco_compra,custo_acumulado,custo_atual,valor_venda,resultado,brinco,destino,tipo_evento';
+ const campos='id,pesagem_id,localizacao,data_entrada,data_chegada,peso_chegada,data_saida,dias_acumulados_confinamento,observacao,categoria,categoria_animal,peso_entrada,peso_saida,qtd_dias,gmd,valor_diaria,preco_compra,custo_acumulado,custo_atual,valor_venda,resultado,brinco,destino,tipo_evento';
  const a=await supa.from('animais').select(campos).eq('data_saida',dia).eq('status','VENDA').not('peso_saida','is',null).limit(1000);
  if(a.error)throw a.error;
  const idsPesagensValidas=new Set(ids);
- const animais=(a.data||[]).filter(x=>x && idsPesagensValidas.has(x.pesagem_id) && !ehLeilao(x.destino,x.tipo_evento,x.localizacao)&&!pesagensLeilao.has(x.pesagem_id));
- // Histórico de movimentações: identifica a entrada do último ciclo por animal.
- const movPorAnimal=new Map();
- if(animais.length){
-  const idsMov=animais.map(x=>x.id).filter(Boolean);
-  for(let k=0;k<idsMov.length;k+=100){
-   const mv=await supa.from('movimentacoes_animais').select('animal_id,destino,data_movimentacao,data_entrada_origem,dias_origem,peso_entrada_origem').in('animal_id',idsMov.slice(k,k+100)).lte('data_movimentacao',dia).order('data_movimentacao',{ascending:false});
-   if(mv.error)throw mv.error;
-   for(const m of mv.data||[]){const id=String(m.animal_id);if(!movPorAnimal.has(id))movPorAnimal.set(id,[]);movPorAnimal.get(id).push(m);}
-  }
- }
- for(const x of animais){const movs=movPorAnimal.get(String(x.id))||[];x.dias_periodo=diasPeriodo(x,movs,dia);if(!pesoEntradaValido(x)){const m=movs.filter(m=>n(m.peso_entrada_origem)>0&&m.data_entrada_origem).sort((a,b)=>String(a.data_entrada_origem).localeCompare(String(b.data_entrada_origem)))[0];if(m)x.peso_entrada=n(m.peso_entrada_origem);}}
+ const animaisBrutos=(a.data||[]).filter(x=>x && idsPesagensValidas.has(x.pesagem_id) && !ehLeilao(x.destino,x.tipo_evento,x.localizacao)&&!pesagensLeilao.has(x.pesagem_id));
+ // Recupera todos os movimentos por identidade estável, com paginação.
+ const movPorAnimal=await movimentosAbatePorAnimal(animaisBrutos.map(x=>x.id),dia);
+ const animais=animaisBrutos.map(x=>prepararPeriodoAbate(x,movPorAnimal.get(String(x.id))||[],dia));
  if(!animais.length){box.innerHTML='<div class="empty">Nenhuma pesagem de venda nesta data.</div>';return;}
  const b=ids.length?await supa.from('abates').select('pesagem_id,origem,data_abate,valor_arroba,carcaca_kg,carcaca_arrobas,rendimento_carcaca').in('pesagem_id',ids).limit(1000):{data:[]};
  if(b.error)throw b.error;
@@ -10000,11 +9961,14 @@ window.visaoAbateCarregar=async function(){
  let historico=[];
  if(locais.length){
   for(let ini=0;ini<10000;ini+=500){
-   const h=await supa.from('animais').select('id,localizacao,data_entrada,data_saida,peso_entrada,peso_saida,qtd_dias,gmd,status,destino,tipo_evento').eq('status','VENDA').in('localizacao',locais).lte('data_saida',dia).range(ini,ini+499);
+   const h=await supa.from('animais').select('id,localizacao,data_entrada,data_chegada,peso_chegada,data_saida,dias_acumulados_confinamento,observacao,peso_entrada,peso_saida,qtd_dias,gmd,status,destino,tipo_evento').eq('status','VENDA').in('localizacao',locais).lte('data_saida',dia).order('id').range(ini,ini+499);
    if(h.error)throw h.error;
    historico.push(...(h.data||[]).filter(x=>!ehLeilao(x.destino,x.tipo_evento,x.localizacao)));if((h.data||[]).length<500)break;
   }
  }
+ // A média histórica da baia usa exatamente a mesma regra dos animais desta saída.
+ const historicoMov=await movimentosAbatePorAnimal(historico.map(x=>x.id),dia);
+ historico=historico.map(x=>prepararPeriodoAbate(x,historicoMov.get(String(x.id))||[],x.data_saida));
  const parcialPorLocal=new Map();
  for(const local of locais){
   // Média aritmética dos GMDs individuais dos vendidos, ponderada por cabeça.
@@ -10039,7 +10003,7 @@ window.visaoAbateCarregar=async function(){
  // Cada linha individual possui somente os indicadores que os seus dados permitem calcular.
  const dados=r.map(x=>{
   const ab=abMap.get(x.pesagem_id),fin=financeiroIndividual(x,ab);
-  const pe=n(x.peso_entrada)>0?n(x.peso_entrada):null,ps=n(x.peso_saida)>0?n(x.peso_saida):null,dias=n(x.dias_periodo)>0?n(x.dias_periodo):null;
+  const pe=n(x.peso_periodo)>0?n(x.peso_periodo):null,ps=n(x.peso_saida)>0?n(x.peso_saida):null,dias=n(x.dias_periodo)>0?n(x.dias_periodo):null;
   const carcRaw=ab?(n(ab.carcaca_kg)??(n(ab.carcaca_arrobas)!==null?n(ab.carcaca_arrobas)*15:null)):null;
   const carc=carcRaw>0?carcRaw:null,rc=carc!==null&&ps!==null?carc/ps:null,preco=n(ab?.valor_arroba)>0?n(ab.valor_arroba):null;
   const gdc=pe!==null&&carc!==null&&dias!==null?(carc-pe*0.5)/dias:null;
@@ -10095,7 +10059,7 @@ window.visaoAbateCarregar=async function(){
  '<div class="va-kpi" style="border-color:'+(!fin.completo||fin.resultado===0?'#ccd':fin.resultado>0?'#9ec5ad':'#dfb3ae')+'"><span>RESULTADO</span><strong style="color:'+(!fin.completo||fin.resultado===0?'inherit':fin.resultado>0?'#087443':'#b42318')+'">'+reais(fin.completo?fin.resultado:null)+'</strong></div>'+
  '</div><div class="hint" style="margin:0 0 10px">Valores conhecidos: faturamento '+fin.contagem.venda+'/'+fin.qtd+'; compra '+fin.contagem.compra+'/'+fin.qtd+'; acumulado '+fin.contagem.acumulado+'/'+fin.qtd+'; confinamento '+fin.contagem.confinamento+'/'+fin.qtd+'. Resultado = venda − compra − custo acumulado − custo de confinamento. '+fin.completo+' de '+fin.qtd+' animais com cálculo financeiro completo.'+(finCompleto?'':' Resultado total pendente; o resultado parcial considera somente os animais com todos os valores informados.')+'</div>';
  html+=painelFin;
- html+='<div class="hint"  style="margin-top:10px">— = informação não cadastrada ou cálculo dependente de informação pendente. Cada coluna considera somente os animais com os dados necessários ao respectivo cálculo. A média geral usa a quantidade de registros válidos de cada indicador. RC = carcaça / peso vivo dos mesmos animais; CST @PRODZ = soma dos custos / soma das arrobas dos mesmos animais. GMD FINAL BAIA usa o histórico válido da localidade. A quantidade considerada é informada ao passar o cursor sobre o valor. Peso de entrada ausente pode ser recuperado de movimentação documentada, somente nesta consulta; custos ausentes não são estimados. Resultado total permanece pendente se houver custos incompletos; resultados parciais utilizam somente animais com dados completos. Valores médios por cabeça em todas as colunas, inclusive compra, acumulado, venda, custo e resultado; QTD representa a quantidade de animais. DIAS = período completo documentado (inclui ciclos anteriores e dias históricos explícitos, sem sobreposição); GMD = valor histórico gravado na venda (cálculo pelos pesos e dias apenas quando não houver GMD gravado). CST @PRODZ = custo acumulado + custo atual, dividido pelas arrobas produzidas. Os dados são consultados diretamente no banco, sem alteração dos lançamentos.</div>';
+ html+='<div class="hint"  style="margin-top:10px">— = informação não cadastrada ou cálculo dependente de informação pendente. Cada coluna considera somente os animais com os dados necessários ao respectivo cálculo. A média geral usa a quantidade de registros válidos de cada indicador. RC = carcaça / peso vivo dos mesmos animais; CST @PRODZ = soma dos custos / soma das arrobas dos mesmos animais. GMD FINAL BAIA usa o histórico válido da localidade. A quantidade considerada é informada ao passar o cursor sobre o valor. Peso de entrada: peso documentado no início do período total; na ausência, não é estimado. Resultado total permanece pendente se houver custos incompletos; resultados parciais utilizam somente animais com dados completos. Valores médios por cabeça em todas as colunas, inclusive compra, acumulado, venda, custo e resultado; QTD representa a quantidade de animais. DIAS = período total documentado;  GMD = ganho de peso dividido pelos dias do mesmo período individual; sem peso inicial documentado, fica pendente. CST @PRODZ = custo acumulado + custo atual, dividido pelas arrobas produzidas. GMD FINAL BAIA usa o mesmo critério nos vendidos históricos. Diária e custo atual continuam sendo os valores gravados do ciclo. Os dados são consultados diretamente no banco, sem alteração dos lançamentos.</div>';
  box.innerHTML=html;
  }catch(e){box.textContent='Não foi possível carregar a visão do abate: '+String(e.message||e);console.error('Visão do abate:',e);}
 };

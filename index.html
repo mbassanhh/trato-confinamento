@@ -5523,8 +5523,17 @@ function tgProdFilaAdicionar(n,d){
   // Não transformar um curral dispensado em lançamento físico. Preservar
   // pesos reais positivos anteriormente confirmados, mesmo em ficha antiga.
   const itens=lista.flatMap((v,i)=>etapa==='currais'&&!(Number(v[1])>0)&&!(Number(d.registros?.[tipo+i])>0)?[]:[{nome:v[0],previsto:Number(v[1]),id:v[2]||null,realizado:Number(d.registros[tipo+i]),registrado_em:d.horarios?.[tipo+i]||null,responsavel:d.responsaveis?.[tipo+i]||null}]);
-  // Previsão zero dispensa o curral: jamais completar a rota com zeros
-  // artificiais de outros tratos. A ausência de lançamento é intencional.
+  // No 4º trato, um curral cuja meta já foi cumprida pode desaparecer da
+  // previsão dinâmica. Registrar 0 explicitamente, em vez de deixar NULL.
+  // Incluir somente currais que pertencem à ficha do dia e não à lista atual.
+  if(etapa==='currais'&&Number(n)===4&&sistema==='CONFINAMENTO'){
+   const presentes=new Set(itens.map(i=>tgProdNome(i.nome)));
+   const conhecidos=new Map();
+   for(const k of [1,2,3,4])for(const c of tgHomFicha?.planos?.[k]?.currais||[]){
+    const chaveNome=tgProdNome(c[0]);if(!conhecidos.has(chaveNome))conhecidos.set(chaveNome,c[0]);
+   }
+   for(const [chaveNome,nome] of conhecidos)if(!presentes.has(chaveNome))itens.push({nome,previsto:0,id:null,realizado:0});
+  }
   if(itens.length)fila.push({chave,dia,sistema,n,etapa,versao:d.versaoDieta||tgHomFicha?.versaoDieta||null,itens});
  }
  tgProdFilaGravar(fila);tgHomOfflineStatus();if(navigator.onLine)tgProdSincronizar();
@@ -5534,7 +5543,6 @@ function tgProdFilaSobra(peso){
  if(!fila.some(v=>v.chave===chave))fila.push({chave,dia,sistema,etapa:'sobra',peso:Number(peso)});
  tgProdFilaGravar(fila);tgHomOfflineStatus();if(navigator.onLine)tgProdSincronizar();
 }
-function tgZeroDispensadoLegado(i){return i.previsto!=null&&Number(i.previsto)===0&&i.realizado!=null&&Number(i.realizado)===0&&!i.registrado_em&&!i.responsavel;}
 function tgProdNome(v){return String(v||'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/^BAIA /,'').trim();}
 function tgProdRecuperarNotas(){
  const fila=tgProdFilaLer();
@@ -5550,13 +5558,6 @@ function tgProdRecuperarNotas(){
 async function tgProdEnviar(x){
  if(perfilLogado!=='TRATADOR'||typeof supa==='undefined')throw Error('LOGIN DO TRATADOR NECESSÁRIO');
  if(x.dia>tgHomDia())throw Error('DATA FUTURA');
- // Compatibilidade com filas antigas: só descartar a linha dispensada, sem
- // horário/operador e com ambos os pesos zero. Preservar pesos reais e zeros
- // efetivamente lançados em rotas com previsão positiva.
- if(x.etapa==='currais'&&x.sistema==='CONFINAMENTO'&&Number(x.n)===4&&Array.isArray(x.itens)){
-  x={...x,itens:x.itens.filter(i=>!tgZeroDispensadoLegado(i))};
-  if(!x.itens.length)return;
- }
  const fechado=await supa.from('tratos_fechamentos').select('sistema').eq('data_trato',x.dia).eq('sistema',x.sistema);
  if(fechado.error)throw fechado.error;if(fechado.data.length)throw Error('SISTEMA FECHADO');
  if(x.etapa==='nota_semi'){
@@ -7307,7 +7308,7 @@ function trCalc(){
   if(saldoDistribuir>0&&saldo!==null&&saldo>0){tr.title='ATENÇÃO: SOBRA DE '+trFmt(saldo)+' KG SEM TRATO PENDENTE';}
   const set=(k,v)=>{const el=tr.querySelector('[data-c="'+k+'"]');if(el)el.textContent=v};
   const historico=trData()<trHojeISO();
-  const complete=(active.length>0&&totalPrev!==null&&!pendentes.some(i=>previstosAjustados[i]>0));
+  const complete=(pendentes.length===0&&active.length>0);
   set('ajuste',saldo===null?'—':(complete?'0 KG':trFmt(saldo)+' KG'+(descontoNota2>0?' (N2 −'+trFmt(descontoNota2)+')':'')));
   set('realizado',realizados.length?trFmt(realizado):'—');
   const des=totalPrev===null||!complete?null:realizado-totalPrev;
@@ -7706,11 +7707,9 @@ async function tratosSalvarDistribuicao(){
   ativos.forEach(input=>{
    const i=Number(input.dataset.n);
    if(input.disabled||input.value.trim()!=='')return;
-   const tdPrev=tr.querySelectorAll('td[data-prev]')[i];
-   const previsto=Number(tdPrev?.dataset.ajustado??tdPrev?.dataset.prev);
+   const previstoOriginal=Number(tr.querySelectorAll('td[data-prev]')[i]?.dataset.prev||0);
    const zeroPrimeiro= i===0 && tr.dataset.nota2Bloqueado==='1';
-   // Não fabricar distribuição em local dispensado (previsão ajustada zero).
-   if(zeroPrimeiro||(previsto>0&&(atingiu||cargasFim[r.sistema]))){input.value='0';r.v[i]='0';}
+   if(atingiu||cargasFim[r.sistema]||zeroPrimeiro){input.value='0';r.v[i]='0';}
   });
  });
  // Enviar somente tratos novos em campos editáveis, sem reenviar valores já salvos.
@@ -10815,11 +10814,8 @@ async function carregarHorariosOperacoes(){
   let cq=supa.from('tratos_carregamentos').select('id,data_trato,sistema,carga,criado_em,atualizado_em,carregado_kg,tratos_carregamento_ingredientes(insumo_id,carregado_kg,registrado_em,atualizado_em)').eq('data_trato',dia).order('carga');
   let rq=supa.from('tratos_realizados').select('data_trato,sistema,localizacao,trato_1,trato_2,trato_3,trato_4,trato_1_registrado_em,trato_2_registrado_em,trato_3_registrado_em,trato_4_registrado_em,criado_em,atualizado_em').eq('data_trato',dia).order('localizacao');
   if(sistema){const aliases=sistema==='SEMICONFINAMENTO'||sistema==='SEMI'?['SEMI','SEMICONFINAMENTO']:[sistema];cq=cq.in('sistema',aliases);rq=rq.in('sistema',aliases)}
-  const hoje=dia===trHojeISO();
-  const [cr,rr,ir,cfg]=await Promise.all([cq,rq,supa.from('nutri_insumos').select('id,nome'),hoje?supa.from('tratos_configuracao_currais').select('localizacao,recebe_dieta,percentuais'):Promise.resolve({data:[]})]);
-  if(cr.error)throw cr.error;if(rr.error)throw rr.error;if(ir.error)throw ir.error;if(cfg.error)throw cfg.error;
-  // Parametrização vigente apenas para hoje: não aplicar mudanças futuras ao histórico.
-  const programado=trPainelProgramacao('CONFINAMENTO',cfg.data);
+  const [cr,rr,ir]=await Promise.all([cq,rq,supa.from('nutri_insumos').select('id,nome')]);
+  if(cr.error)throw cr.error;if(rr.error)throw rr.error;if(ir.error)throw ir.error;
   const nomes=new Map((ir.data||[]).map(i=>[String(i.id),i.nome]));
   const cargas=cr.data||[],distrib=rr.data||[];
   const nota2=distrib.some(x=>x.sistema==='CONFINAMENTO')?await opNota2Locais(dia):new Set();
@@ -10846,7 +10842,7 @@ async function carregarHorariosOperacoes(){
    html+='<h4 style="margin:15px 0 7px">DISTRIBUIÇÕES</h4>';
    const rs=distrib.filter(x=>normalizarSistema(x.sistema)===sis);
    for(let n=1;n<=4;n++){
-    const lista=rs.filter(x=>x['trato_'+n]!==null&&x['trato_'+n]!==undefined&&(!hoje||sis!=='CONFINAMENTO'||programado(x.localizacao,n))).sort((a,b)=>new Date(a['trato_'+n+'_registrado_em']||a.criado_em||0)-new Date(b['trato_'+n+'_registrado_em']||b.criado_em||0));
+    const lista=rs.filter(x=>x['trato_'+n]!==null&&x['trato_'+n]!==undefined).sort((a,b)=>new Date(a['trato_'+n+'_registrado_em']||a.criado_em||0)-new Date(b['trato_'+n+'_registrado_em']||b.criado_em||0));
     if(!lista.length)continue;
     html+='<details style="border:1px solid #dce4e7;border-radius:8px;margin:7px 0;padding:10px" open><summary style="cursor:pointer;font-weight:700">DISTRIBUIÇÃO · TRATO '+n+' · '+lista.length+' LOCAIS</summary>';
     html+='<div class="table-wrap" style="margin-top:9px"><table style="min-width:0;width:100%"><thead><tr><th>LOCAL / CURRAL</th><th>DISTRIBUÍDO</th><th>DATA E HORA DO REGISTRO*</th></tr></thead><tbody>';
@@ -10930,35 +10926,23 @@ async function trPainelConsultarParciais(dia){
  const [p,n]=await Promise.all([supa.from('cocho_ajustes_previsao').select('id,motivo').eq('data_leitura',dia).eq('sistema','CONTROLE').like('motivo','PROGRESSO_CONF_V1:%').order('id',{ascending:false}),supa.from('cocho_ajustes_previsao').select('id,motivo').eq('data_leitura',dia).eq('sistema','CONTROLE').like('motivo','NOTA_DISTRIB_SEMI:%').order('id',{ascending:false})]);
  if(p.error)throw p.error;if(n.error)throw n.error;return {snap:p.data||[],notas:n.data||[]};
 }
-// A parametrização (percentual de cada posição, não quantidade de tratos nem presença de lançamento)
-// determina quais localidades pertencem à distribuição de hoje. Zero real nunca ativa um trato.
-function trPainelProgramacao(sis,configuracoes){
- const mapa=new Map((configuracoes||[]).map(c=>[tgOrdemChave(c.localizacao),c]));
- return (local,n)=>{
-  if(sis==='SEMI')return Number(n)===1;
-  const c=mapa.get(tgOrdemChave(local));
-  return !!c&&c.recebe_dieta!==false&&Array.isArray(c.percentuais)&&c.percentuais.length===4
-   &&Number.isInteger(Number(n))&&Number(n)>=1&&Number(n)<=4&&Number(c.percentuais[Number(n)-1])>0;
- };
-}
-function trPainelUnificar(dia,sis,cargas,real,parciais,locais,configuracoes){
+function trPainelUnificar(dia,sis,cargas,real,parciais,locais){
  const key=tgOrdemChave,valid=trPainelValido,snap=trPainelSnapshots(parciais.snap,dia,sis);
- const programado=trPainelProgramacao(sis,configuracoes);
  const permitidos=locais?new Map(locais.map(l=>[key(l.nome),l.nome])):null;
  const r=new Map();for(const y of real||[]){const k=key(y.localizacao);if(!r.has(k))r.set(k,{...y});else {const a=r.get(k);for(const [f,v] of Object.entries(y))if(a[f]==null&&v!=null)a[f]=v;}}
  const c=(cargas||[]).map(x=>({...x,tratos_carregamento_ingredientes:(x.tratos_carregamento_ingredientes||[]).map(y=>({...y}))}));
- function addDist(n,k,d){k=key(k);if(!k||permitidos&&!permitidos.has(k)||!programado(k,n)&&!(Number(d?.peso)>0))return;const y=r.get(k)||{localizacao:permitidos?.get(k)||d?.nome||k};const f='trato_'+n;if(!valid(y[f])){y['__painelFeito_'+n]=true;y['__painelPrev_'+n]=d?.previsto??null;if(d&&valid(d.peso)){y[f]=Number(d.peso);y[f+'_registrado_em']=d.horario||null;y[f+'_tratador_nome']=d.tratador||null;}}r.set(k,y);}
+ function addDist(n,k,d){k=key(k);if(!k||permitidos&&!permitidos.has(k))return;const y=r.get(k)||{localizacao:permitidos?.get(k)||d?.nome||k};const f='trato_'+n;if(!valid(y[f])){y['__painelFeito_'+n]=true;y['__painelPrev_'+n]=d?.previsto??null;if(d&&valid(d.peso)){y[f]=Number(d.peso);y[f+'_registrado_em']=d.horario||null;y[f+'_tratador_nome']=d.tratador||null;}}r.set(k,y);}
  for(const [k,x] of snap){const n=x.trato;if(x.etapa==='currais'){for(const f of new Set(x.feitos))addDist(n,f,x.det.get(f));continue;}
   let a=c.find(y=>String(y.carga)===String(n));if(!a){a={id:null,carga:String(n),tratos_carregamento_ingredientes:[]};c.push(a);}
   for(const f of new Set(x.feitos)){const d=x.det.get(f);let y=a.tratos_carregamento_ingredientes.find(i=>String(i.insumo_id)===f);if(!y){y={insumo_id:f,previsto_kg:null,carregado_kg:null};a.tratos_carregamento_ingredientes.push(y);}if(valid(y.carregado_kg))continue;y.__painelFeito=true;if(d){y.previsto_kg=y.previsto_kg??Number(d.previsto);y.carregado_kg=Number(d.peso);y.registrado_em=d.horario||null;y.tratador_nome=d.tratador||null;}}
  }
  const notas=new Map();if(sis==='SEMI')for(const row of [...(parciais.notas||[])].sort((a,b)=>Number(b.id||0)-Number(a.id||0))){try{const t=String(row.motivo||'');if(!t.startsWith('NOTA_DISTRIB_SEMI:'))continue;const v=JSON.parse(t.slice('NOTA_DISTRIB_SEMI:'.length));const k=key(v.local);if(!k||permitidos&&!permitidos.has(k)||Number(v.trato)!==1||!valid(v.peso)||!Number.isInteger(v.nota)||Math.abs(v.nota)>3||notas.has(k))continue;notas.set(k,v);addDist(1,k,{nome:v.local,peso:v.peso,horario:v.horario,tratador:v.tratador});}catch{}}
- return {cargas:c,real:[...r.values()],snap,notas,programado};
+ return {cargas:c,real:[...r.values()],snap,notas};
 }
 function trPainelProgresso(locais,unificado,n){
- const {real,cargas,snap,programado}=unificado,key=tgOrdemChave,valid=trPainelValido,f='trato_'+n;
- const permitted=new Set(locais.filter(l=>programado(l.nome,n)).map(l=>key(l.nome)));
- const expected=new Set(locais.filter(l=>permitted.has(key(l.nome))&&(Number(l.divisao[n-1])>0||real.some(r=>key(r.localizacao)===key(l.nome)&&(valid(r[f])||r['__painelFeito_'+n])))).map(l=>key(l.nome)));
+ const {real,cargas,snap}=unificado,key=tgOrdemChave,valid=trPainelValido,f='trato_'+n;
+ const permitted=new Set(locais.map(l=>key(l.nome)));
+ const expected=new Set(locais.filter(l=>Number(l.divisao[n-1])>0||real.some(r=>key(r.localizacao)===key(l.nome)&&(valid(r[f])||r['__painelFeito_'+n]))).map(l=>key(l.nome)));
  const b=snap.get(n+'|currais');for(const k of b?.previstos||[])if(permitted.has(key(k)))expected.add(key(k));
  if(!expected.size)return null;
  const done=new Set(real.filter(r=>expected.has(key(r.localizacao))&&(valid(r[f])||r['__painelFeito_'+n])).map(r=>key(r.localizacao)));
@@ -10986,7 +10970,7 @@ async function qrNotasConsultar(){
 function qrSistemaAlterado(){document.getElementById('trRapidoDados').textContent='';trRapidoConsultar();if(document.getElementById('trRapidoSistema').value==='SEMICONFINAMENTO')qrNotasConsultar();}
 let trRapidoTimer=null,trRapidoSeq=0,trRapidoEmConsulta=false;
 function trRapidoAbrir(btn){document.querySelectorAll('.page').forEach(e=>e.classList.remove('active'));document.getElementById('trRapido').classList.add('active');document.querySelectorAll('.nav button').forEach(e=>e.classList.remove('active'));btn.classList.add('active');document.getElementById('trRapido').scrollIntoView({block:'start'});clearInterval(trRapidoTimer);qrNotasHoje();trRapidoConsultar();trRapidoTimer=setInterval(()=>{if(!document.getElementById('trRapido').classList.contains('active')){clearInterval(trRapidoTimer);return}if(!document.hidden&&!trRapidoEmConsulta){trRapidoConsultar();if(document.getElementById('trRapidoSistema').value==='SEMICONFINAMENTO'&&document.getElementById("qrNotasData").value===qrNotasDiaHoje())qrNotasConsultar()}},5000);}
-async function trRapidoConsultar(){trRapidoEmConsulta=true;const seq=++trRapidoSeq,el=document.getElementById('trRapidoDados'),st=document.getElementById('trRapidoStatus'),sis=document.getElementById('trRapidoSistema').value;document.getElementById('qrNotasHistorico').style.display=sis==='SEMICONFINAMENTO'?'':'none';const dia=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());const aliases=sis==='SEMICONFINAMENTO'?['SEMI','SEMICONFINAMENTO']:[sis];const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const kg=x=>x==null?'—':Number(x).toLocaleString('pt-BR',{maximumFractionDigits:2})+' kg';const hora=x=>x?new Date(x).toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit'}):'—';const linha=(nome,p,q,h,responsavel,pendente=false)=>`<div class="qr-line"><span>${esc(nome)}${responsavel?`<small style="display:block;color:#315d4b">${esc(responsavel)}</small>`:q!=null&&h?'<small style="display:block;color:#68727d">ADMIN</small>':''}</span><span>${kg(p)}</span><strong>${pendente?'LANÇADO*':kg(q)}</strong><span>${hora(h)}</span></div>`;const total=(nome,p,q)=>linha(nome,p,q,null).replace('class="qr-line"','class="qr-line qr-total'+(nome==='TOTAL DO DIA'?' qr-day':'')+'"');const cab=()=>`<div class="qr-line qr-head"><span>ITEM</span><span>PREV.</span><span>REAL.</span><span>HORA</span></div>`;const soma=(xs)=>xs.length&&xs.every(x=>x!=null)?xs.reduce((a,b)=>a+Number(b),0):null;const canon=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim().replace(/^BAIA /,'');if(!el.innerHTML)st.textContent='Consultando registros...';try{const [c,r,i,g,parciais,locConf,sl,cfg]=await Promise.all([supa.from('tratos_carregamentos').select('id,carga,previsto_kg,carregado_kg,tratos_carregamento_ingredientes(insumo_id,previsto_kg,carregado_kg,registrado_em,tratador_nome)').eq('data_trato',dia).in('sistema',aliases).order('carga'),supa.from('tratos_realizados').select('localizacao,trato_1,trato_2,trato_3,trato_4,trato_1_registrado_em,trato_2_registrado_em,trato_3_registrado_em,trato_4_registrado_em,trato_1_tratador_nome,trato_2_tratador_nome,trato_3_tratador_nome,trato_4_tratador_nome').eq('data_trato',dia).in('sistema',aliases),supa.from('nutri_insumos').select('id,nome'),supa.from('cocho_ajustes_previsao').select('localizacao,motivo').eq('data_leitura',dia).eq('sistema','CONTROLE').like('localizacao','__GRADE_OFICIAL_V2__%').order('id',{ascending:false}).limit(100),trPainelConsultarParciais(dia),sis==='CONFINAMENTO'?trLocaisConfinamentoOficiais(dia).catch(()=>null):Promise.resolve(null),sis==='SEMICONFINAMENTO'?supa.from('semi_leituras_cocho').select('localizacao,total_previsto').eq('data_leitura',dia):Promise.resolve({data:[]}),supa.from('tratos_configuracao_currais').select('localizacao,recebe_dieta,percentuais')]);if(seq!==trRapidoSeq)return;for(const x of [c,r,i,sl,cfg])if(x.error)throw x.error;const ret=await trRetificacoesPorCarga(c.data.map(x=>x.id));const nota2=sis==='CONFINAMENTO'?await opNota2Locais(dia):new Set();if(seq!==trRapidoSeq)return;const pacotes=(g.data||[]).flatMap(x=>{try{const p=JSON.parse(x.motivo.slice('TRATOS_ESTADO:'.length));return p.dia===dia?[{t:Number(x.localizacao.match(/V2__(\d+)/)?.[1]),rows:Object.values(p.registros||{})}]:[]}catch{return []}});const prev=(y,n)=>{if(y['__painelPrev_'+n]!=null)return Number(y['__painelPrev_'+n]);const h=y['trato_'+n+'_registrado_em'];const t=h?Date.parse(h):null;const p=t?pacotes.find(x=>x.t<=t):pacotes[0];const z=p?.rows.find(x=>canon(x.__local)===canon(y.localizacao)&&aliases.includes(x.__sistema));if(!z||z.comDieta===false)return null;const v=z.__tratos_ajustados;if(!Array.isArray(v)||!v.length)return null;const q=sis==='CONFINAMENTO'?v[n-1]:soma(v);return q==null||!Number.isFinite(Number(q))?null:Number(q)};const nomes=new Map(i.data.map(x=>[String(x.id),x.nome]));const disabled=new Set((cfg.data||[]).filter(x=>x.recebe_dieta===false).map(x=>tgOrdemChave(x.localizacao)));const locais=sis==='CONFINAMENTO'?locConf:(sl.data||[]).filter(x=>Number(x.total_previsto)>0&&!disabled.has(tgOrdemChave(x.localizacao))&&!(dia>='2026-12-01'&&tgOrdemChave(x.localizacao)==='PASTO A1 LD CONF')).map(x=>({nome:x.localizacao,divisao:[Number(x.total_previsto),0,0,0]}));const u=trPainelUnificar(dia,sis==='CONFINAMENTO'?sis:'SEMI',c.data,r.data,parciais,locais,cfg.data);c.data=u.cargas;r.data=u.real;const notas=new Map([...u.notas.values()].map(v=>[canon(v.local),v]));const pct=(n,i)=>{const v=locais?trPainelProgresso(locais,u,n):null;return v?' · '+v[i]+'%':'';};let html='<h3>CARREGAMENTOS</h3>' ,tc=0,td=0,pc=[],pd=[],temposC=[],temposD=[];for(const x of c.data.filter(x=>/^[1-4]$/.test(String(x.carga))).sort((a,b)=>Number(a.carga)-Number(b.carga))){const itens=x.tratos_carregamento_ingredientes.filter(y=>y.carregado_kg!=null||y.previsto_kg!=null||y.__painelFeito).sort((a,b)=>String(a.registrado_em||'9999').localeCompare(String(b.registrado_em||'9999')));if(!itens.length)continue;const t=soma(itens.filter(y=>y.carregado_kg!=null||y.__painelFeito).map(y=>y.carregado_kg));tc=tc==null||t==null?null:tc+t;const p=soma(itens.map(y=>y.previsto_kg==null?null:trPrevisaoRetificada({...y,carregamento_id:x.id},ret)));pc.push(p);const dur=opDuracao(itens.filter(y=>y.carregado_kg!=null).map(y=>y.registrado_em));if(itens.some(y=>y.carregado_kg!=null))temposC.push(dur);html+=`<div class="qr-card"><h4>CARREGAMENTO ${esc(x.carga)}${pct(Number(x.carga),0)} ${opBadge(dur)}</h4>`+cab()+itens.map(y=>linha(nomes.get(String(y.insumo_id))||'INSUMO NÃO IDENTIFICADO',y.previsto_kg==null?null:trPrevisaoRetificada({...y,carregamento_id:x.id},ret),y.carregado_kg,y.registrado_em,y.tratador_nome,y.__painelFeito&&y.carregado_kg==null)).join('')+total('TOTAL',p,t)+'</div>';}html+=total('TOTAL DO DIA',soma(pc),tc)+'<h3 style="margin-top:20px">DISTRIBUIÇÕES</h3>';for(let n=1;n<=(sis==='CONFINAMENTO'?4:1);n++){const k='trato_'+n,h=k+'_registrado_em';const itens=r.data.filter(y=>u.programado(y.localizacao,n)&&(y[k]!=null||y['__painelFeito_'+n])&&(!locais||locais.some(l=>tgOrdemChave(l.nome)===tgOrdemChave(y.localizacao)))&&!(sis==='CONFINAMENTO'&&n===4&&y[k]!=null&&Number(y[k])===0&&prev(y,n)===0&&!y[k+'_tratador_nome'])).sort((a,b)=>String(a[h]||'9999').localeCompare(String(b[h]||'9999')));if(!itens.length)continue;const t=soma(itens.map(y=>y[k]));td=td==null||t==null?null:td+t;const p=soma(itens.map(y=>prev(y,n)));pd.push(p);const dur=opDuracaoDistribuicao(itens,n,sis,nota2);temposD.push(dur);html+=`<div class="qr-card"><h4>TRATO ${n}${pct(n,1)} ${opBadge(dur)}</h4>`+(sis==='CONFINAMENTO'?cab():cab().replace('qr-head','qr-head qr-semi').replace('</div>','<span>NOTA</span></div>'))+itens.map(y=>linha(sis==='CONFINAMENTO'&&/^[AB][1-5]$/.test(y.localizacao)?'BAIA '+y.localizacao:y.localizacao,prev(y,n),y[k],y[h],y[k+'_tratador_nome'],y['__painelFeito_'+n]&&y[k]==null).replace(/class="qr-line"/,sis==='CONFINAMENTO'?'class="qr-line"':'class="qr-line qr-semi"').replace(/<\/div>$/,sis==='CONFINAMENTO'?'</div>':'<strong>'+esc(notas.get(canon(y.localizacao))?.nota??'—')+'</strong></div>')).join('')+total('TOTAL',p,t)+'</div>';}const foraKg=sis==='CONFINAMENTO'?r.data.reduce((a,y)=>a+[1,2,3,4].reduce((b,n)=>b+(!u.programado(y.localizacao,n)&&Number(y['trato_'+n])>0?Number(y['trato_'+n]):0),0),0):0;el.innerHTML=html+total('TOTAL DO DIA',soma(pd),td)+(foraKg>0?'<p style="font-size:12px;color:#a32320">ATENÇÃO: '+kg(foraKg)+' DISTRIBUÍDOS FORA DA PARAMETRIZAÇÃO (CONSULTE O HISTÓRICO; NÃO INCLUÍDOS NAS DISTRIBUIÇÕES PROGRAMADAS).</p>':'')+opResumo(temposC,temposD)+'<p style="font-size:11px">— Horário individual não registrado. Previsão: registros oficiais salvos; — quando indisponível. Totais da distribuição abrangem os locais exibidos. * LANÇADO: registro parcial antigo sem peso disponível; não somado até confirmação oficial.</p>';st.textContent=dia.split('-').reverse().join('/')+' • Atualizado às '+hora(new Date())+' • Consulta a cada 5 s';}catch(e){if(seq===trRapidoSeq){el.innerHTML='';st.textContent='Falha na consulta: '+(e.message||e);}}finally{if(seq===trRapidoSeq)trRapidoEmConsulta=false;}}
+async function trRapidoConsultar(){trRapidoEmConsulta=true;const seq=++trRapidoSeq,el=document.getElementById('trRapidoDados'),st=document.getElementById('trRapidoStatus'),sis=document.getElementById('trRapidoSistema').value;document.getElementById('qrNotasHistorico').style.display=sis==='SEMICONFINAMENTO'?'':'none';const dia=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());const aliases=sis==='SEMICONFINAMENTO'?['SEMI','SEMICONFINAMENTO']:[sis];const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const kg=x=>x==null?'—':Number(x).toLocaleString('pt-BR',{maximumFractionDigits:2})+' kg';const hora=x=>x?new Date(x).toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit'}):'—';const linha=(nome,p,q,h,responsavel,pendente=false)=>`<div class="qr-line"><span>${esc(nome)}${responsavel?`<small style="display:block;color:#315d4b">${esc(responsavel)}</small>`:q!=null&&h?'<small style="display:block;color:#68727d">ADMIN</small>':''}</span><span>${kg(p)}</span><strong>${pendente?'LANÇADO*':kg(q)}</strong><span>${hora(h)}</span></div>`;const total=(nome,p,q)=>linha(nome,p,q,null).replace('class="qr-line"','class="qr-line qr-total'+(nome==='TOTAL DO DIA'?' qr-day':'')+'"');const cab=()=>`<div class="qr-line qr-head"><span>ITEM</span><span>PREV.</span><span>REAL.</span><span>HORA</span></div>`;const soma=(xs)=>xs.length&&xs.every(x=>x!=null)?xs.reduce((a,b)=>a+Number(b),0):null;const canon=x=>String(x||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().trim().replace(/^BAIA /,'');if(!el.innerHTML)st.textContent='Consultando registros...';try{const [c,r,i,g,parciais,locConf,sl,cfg]=await Promise.all([supa.from('tratos_carregamentos').select('id,carga,previsto_kg,carregado_kg,tratos_carregamento_ingredientes(insumo_id,previsto_kg,carregado_kg,registrado_em,tratador_nome)').eq('data_trato',dia).in('sistema',aliases).order('carga'),supa.from('tratos_realizados').select('localizacao,trato_1,trato_2,trato_3,trato_4,trato_1_registrado_em,trato_2_registrado_em,trato_3_registrado_em,trato_4_registrado_em,trato_1_tratador_nome,trato_2_tratador_nome,trato_3_tratador_nome,trato_4_tratador_nome').eq('data_trato',dia).in('sistema',aliases),supa.from('nutri_insumos').select('id,nome'),supa.from('cocho_ajustes_previsao').select('localizacao,motivo').eq('data_leitura',dia).eq('sistema','CONTROLE').like('localizacao','__GRADE_OFICIAL_V2__%').order('id',{ascending:false}).limit(100),trPainelConsultarParciais(dia),sis==='CONFINAMENTO'?trLocaisConfinamentoOficiais(dia).catch(()=>null):Promise.resolve(null),sis==='SEMICONFINAMENTO'?supa.from('semi_leituras_cocho').select('localizacao,total_previsto').eq('data_leitura',dia):Promise.resolve({data:[]}),sis==='SEMICONFINAMENTO'?supa.from('tratos_configuracao_currais').select('localizacao,recebe_dieta'):Promise.resolve({data:[]})]);if(seq!==trRapidoSeq)return;for(const x of [c,r,i,sl,cfg])if(x.error)throw x.error;const ret=await trRetificacoesPorCarga(c.data.map(x=>x.id));const nota2=sis==='CONFINAMENTO'?await opNota2Locais(dia):new Set();if(seq!==trRapidoSeq)return;const pacotes=(g.data||[]).flatMap(x=>{try{const p=JSON.parse(x.motivo.slice('TRATOS_ESTADO:'.length));return p.dia===dia?[{t:Number(x.localizacao.match(/V2__(\d+)/)?.[1]),rows:Object.values(p.registros||{})}]:[]}catch{return []}});const prev=(y,n)=>{if(y['__painelPrev_'+n]!=null)return Number(y['__painelPrev_'+n]);const h=y['trato_'+n+'_registrado_em'];const t=h?Date.parse(h):null;const p=t?pacotes.find(x=>x.t<=t):pacotes[0];const z=p?.rows.find(x=>canon(x.__local)===canon(y.localizacao)&&aliases.includes(x.__sistema));if(!z||z.comDieta===false)return null;const v=z.__tratos_ajustados;if(!Array.isArray(v)||!v.length)return null;const q=sis==='CONFINAMENTO'?v[n-1]:soma(v);return q==null||!Number.isFinite(Number(q))?null:Number(q)};const nomes=new Map(i.data.map(x=>[String(x.id),x.nome]));const disabled=new Set((cfg.data||[]).filter(x=>x.recebe_dieta===false).map(x=>tgOrdemChave(x.localizacao)));const locais=sis==='CONFINAMENTO'?locConf:(sl.data||[]).filter(x=>Number(x.total_previsto)>0&&!disabled.has(tgOrdemChave(x.localizacao))&&!(dia>='2026-12-01'&&tgOrdemChave(x.localizacao)==='PASTO A1 LD CONF')).map(x=>({nome:x.localizacao,divisao:[Number(x.total_previsto),0,0,0]}));const u=trPainelUnificar(dia,sis==='CONFINAMENTO'?sis:'SEMI',c.data,r.data,parciais,locais);c.data=u.cargas;r.data=u.real;const notas=new Map([...u.notas.values()].map(v=>[canon(v.local),v]));const pct=(n,i)=>{const v=locais?trPainelProgresso(locais,u,n):null;return v?' · '+v[i]+'%':'';};let html='<h3>CARREGAMENTOS</h3>' ,tc=0,td=0,pc=[],pd=[],temposC=[],temposD=[];for(const x of c.data.filter(x=>/^[1-4]$/.test(String(x.carga))).sort((a,b)=>Number(a.carga)-Number(b.carga))){const itens=x.tratos_carregamento_ingredientes.filter(y=>y.carregado_kg!=null||y.previsto_kg!=null||y.__painelFeito).sort((a,b)=>String(a.registrado_em||'9999').localeCompare(String(b.registrado_em||'9999')));if(!itens.length)continue;const t=soma(itens.filter(y=>y.carregado_kg!=null||y.__painelFeito).map(y=>y.carregado_kg));tc=tc==null||t==null?null:tc+t;const p=soma(itens.map(y=>y.previsto_kg==null?null:trPrevisaoRetificada({...y,carregamento_id:x.id},ret)));pc.push(p);const dur=opDuracao(itens.filter(y=>y.carregado_kg!=null).map(y=>y.registrado_em));if(itens.some(y=>y.carregado_kg!=null))temposC.push(dur);html+=`<div class="qr-card"><h4>CARREGAMENTO ${esc(x.carga)}${pct(Number(x.carga),0)} ${opBadge(dur)}</h4>`+cab()+itens.map(y=>linha(nomes.get(String(y.insumo_id))||'INSUMO NÃO IDENTIFICADO',y.previsto_kg==null?null:trPrevisaoRetificada({...y,carregamento_id:x.id},ret),y.carregado_kg,y.registrado_em,y.tratador_nome,y.__painelFeito&&y.carregado_kg==null)).join('')+total('TOTAL',p,t)+'</div>';}html+=total('TOTAL DO DIA',soma(pc),tc)+'<h3 style="margin-top:20px">DISTRIBUIÇÕES</h3>';for(let n=1;n<=(sis==='CONFINAMENTO'?4:1);n++){const k='trato_'+n,h=k+'_registrado_em';const itens=r.data.filter(y=>(y[k]!=null||y['__painelFeito_'+n])&&(!locais||locais.some(l=>tgOrdemChave(l.nome)===tgOrdemChave(y.localizacao)))).sort((a,b)=>String(a[h]||'9999').localeCompare(String(b[h]||'9999')));if(!itens.length)continue;const t=soma(itens.map(y=>y[k]));td=td==null||t==null?null:td+t;const p=soma(itens.map(y=>prev(y,n)));pd.push(p);const dur=opDuracaoDistribuicao(itens,n,sis,nota2);temposD.push(dur);html+=`<div class="qr-card"><h4>TRATO ${n}${pct(n,1)} ${opBadge(dur)}</h4>`+(sis==='CONFINAMENTO'?cab():cab().replace('qr-head','qr-head qr-semi').replace('</div>','<span>NOTA</span></div>'))+itens.map(y=>linha(sis==='CONFINAMENTO'&&/^[AB][1-5]$/.test(y.localizacao)?'BAIA '+y.localizacao:y.localizacao,prev(y,n),y[k],y[h],y[k+'_tratador_nome'],y['__painelFeito_'+n]&&y[k]==null).replace(/class="qr-line"/,sis==='CONFINAMENTO'?'class="qr-line"':'class="qr-line qr-semi"').replace(/<\/div>$/,sis==='CONFINAMENTO'?'</div>':'<strong>'+esc(notas.get(canon(y.localizacao))?.nota??'—')+'</strong></div>')).join('')+total('TOTAL',p,t)+'</div>';}el.innerHTML=html+total('TOTAL DO DIA',soma(pd),td)+opResumo(temposC,temposD)+'<p style="font-size:11px">— Horário individual não registrado. Previsão: registros oficiais salvos; — quando indisponível. Totais da distribuição abrangem os locais exibidos. * LANÇADO: registro parcial antigo sem peso disponível; não somado até confirmação oficial.</p>';st.textContent=dia.split('-').reverse().join('/')+' • Atualizado às '+hora(new Date())+' • Consulta a cada 5 s';}catch(e){if(seq===trRapidoSeq){el.innerHTML='';st.textContent='Falha na consulta: '+(e.message||e);}}finally{if(seq===trRapidoSeq)trRapidoEmConsulta=false;}}
 </script>
 <script>
 window.clvGerarPDF=function(){
@@ -11170,7 +11154,7 @@ async function refresh(){
  const el=document.getElementById('dashExecRows');if(!el||!document.getElementById('dashboard')?.classList.contains('active')||busy||typeof supa==='undefined')return;
  busy=true;const dia=trHojeISO();document.getElementById('dashExecData').textContent=dia.split('-').reverse().join('/');
  try{
- const [r,c,l,g,parciais]=await Promise.all([supa.from('tratos_realizados').select('sistema,localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia),supa.from('tratos_carregamentos').select('sistema,carga,tratos_carregamento_ingredientes(insumo_id,previsto_kg,carregado_kg)').eq('data_trato',dia),supa.from('semi_leituras_cocho').select('localizacao,total_previsto').eq('data_leitura',dia),supa.from('tratos_configuracao_currais').select('localizacao,recebe_dieta,percentuais'),trPainelConsultarParciais(dia)]);
+ const [r,c,l,g,parciais]=await Promise.all([supa.from('tratos_realizados').select('sistema,localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia),supa.from('tratos_carregamentos').select('sistema,carga,tratos_carregamento_ingredientes(insumo_id,previsto_kg,carregado_kg)').eq('data_trato',dia),supa.from('semi_leituras_cocho').select('localizacao,total_previsto').eq('data_leitura',dia),supa.from('tratos_configuracao_currais').select('localizacao,recebe_dieta'),trPainelConsultarParciais(dia)]);
  for(const q of [r,c,l,g])if(q.error)throw q.error;
  const conf=await trLocaisConfinamentoOficiais(dia).catch(()=>null);
  const disabled=new Set((g.data||[]).filter(x=>x.recebe_dieta===false).map(x=>key(x.localizacao)));
@@ -11179,7 +11163,7 @@ async function refresh(){
  if(!locais){if(n===1)html+='<div>CONFINAMENTO: previsão oficial indisponível</div>';continue;}
  const match=x=>sis==='SEMI'?['SEMI','SEMICONFINAMENTO'].includes(x.sistema):x.sistema===sis;
  const oficiais=(r.data||[]).filter(match);
- const unificado=trPainelUnificar(dia,sis,(c.data||[]).filter(match),oficiais,parciais,locais,g.data);
+ const unificado=trPainelUnificar(dia,sis,(c.data||[]).filter(match),oficiais,parciais,locais);
  const v=trPainelProgresso(locais,unificado,n);if(!v)continue;
  html+='<div style="display:grid;grid-template-columns:65px 1fr 1fr;gap:8px;align-items:center;margin:3px 0"><b>'+label+'</b>'+bar(v[0],'#087052')+bar(v[1],'#28a57c')+'</div>';
  }
@@ -11485,17 +11469,30 @@ function cpBindAccountBovine(a,linked,conflict){
  }
 }
 
+// 21/12/2026: lançamento financeiro e documento fiscal em uma única gravação.
+function cpPrepareNewInvoice(ref,date,supplier,value,dues,notes){
+ const refs=referenceNumbers({ref});
+ if(!date)return {ok:true,pending:refs.length>0,note:null};
+ if(!validDue(date)||date>today())return {ok:false,error:'Confira a data de emissão da NF (não pode ser futura).'};
+ if(refs.length!==1)return {ok:false,error:'Informe um único número de NF no campo REFERÊNCIA / NF. Para várias NFs, vincule-as individualmente após salvar.'};
+ if(!Number.isSafeInteger(value)||value<=0)return {ok:false,error:'Informe o valor positivo da NF.'};
+ if(dues.some(d=>!validDue(d)||d<date))return {ok:false,error:'Vencimento anterior à emissão da NF. Confira o dia, mês e ano de cada parcela.'};
+ const supplierKey=v=>norm(v).trim().replace(/\s+/g,' ');
+ if(notes.some(f=>supplierKey(f.supplier)===supplierKey(supplier)&&nfNumberKey(f.num)===nfNumberKey(refs[0])))return {ok:false,error:'NF já cadastrada no IR. Confira a conta existente. Se for outro vencimento da mesma nota, salve sem emissão e vincule a NF existente (sem duplicar o valor fiscal).'};
+ return {ok:true,pending:false,note:{num:refs[0],date,supplier:supplier.toUpperCase(),value,note:'',links:[]}};
+}
 function edit(a){
  const x=a||{supplier:'',ref:'',desc:'',due:'',value:0,paid:0,payment:'',posted:'NÃO',scope:'',note:'',review:false,source:[],nf:''};
  const existingLots=cpAccountLotIds(cpAccountGroup(a)),linkedLot=existingLots.length===1?existingLots[0]:'',linkedConflict=existingLots.length>1;
  modal(`<h2>${a?(parcelLabel(a)?'EDITAR '+parcelLabel(a):'EDITAR CONTA A PAGAR'):'CONTAS A PAGAR'}</h2><form id="cpform">
  <div class="cpgrid">${field('FORNECEDOR','es',inp('es',x.supplier,'text','required'))}${field('REFERÊNCIA / NF','er',inp('er',x.ref))}${field('DESCRIÇÃO','ed',inp('ed',x.desc))}${field('CENTRO DE CUSTO','ecc',centerInput(x.costCenter))}
- ${field(a?'VENCIMENTO':'VENCIMENTO INICIAL','ev',inp('ev',x.due,'date'))}${field(a?'VALOR R$':'VALOR TOTAL R$','ea',inp('ea',x.value==null?'':x.value/100,'number','step="0.01" min="0" required'))}
+ ${a?'':field('EMISSÃO DA NF (SE HOUVER)','eissue',inp('eissue','','date','max="'+today()+'"'))}
+ ${field(a?'VENCIMENTO':'VENCIMENTO INICIAL','ev',inp('ev',x.due,'date',a?'':'required'))}${field(a?'VALOR R$':'VALOR TOTAL R$','ea',inp('ea',x.value==null?'':x.value/100,'number','step="0.01" min="0" required'))}
  ${a?'':field('PARCELAMENTO (VEZES)','epcount',inp('epcount',1,'number','min="1" max="120" step="1" required'))}
  ${field('OBSERVAÇÕES','eo',inp('eo',x.note))}</div>
  ${cpAccountBovinePanel(a,linkedLot,linkedConflict)}
  ${a?'':'<div id="cpfSchedule" hidden><div class="cphead"><h3>CONFERÊNCIA DAS PARCELAS</h3><button type="button" id="cpfEqual">REDIVIDIR VALORES</button></div><p class="cpnote">Os vencimentos são sugeridos mês a mês. Altere as datas e os valores de cada parcela antes de salvar.</p><div class="cpscroll"><table class="cpfTable"><thead><tr><th>PARCELA</th><th>VENCIMENTO</th><th>VALOR R$</th></tr></thead><tbody id="cpfRows"></tbody></table></div><div id="cpfStatus" role="status" aria-live="polite"></div></div>'}
- <p class="cpnote">DARROS e MATEUS são vinculados automaticamente pelo fornecedor. O centro de custo é cadastrado ao salvar; pagamento e NF são independentes.</p>
+ <p class="cpnote">DARROS e MATEUS são vinculados automaticamente pelo fornecedor. ${a?'Para alterar a emissão ou o valor fiscal, acesse a NF vinculada.':'Com número e emissão da NF, o lançamento entra automaticamente no IR. Sem emissão, permanece somente em contas a pagar até a confirmação da NF.'}</p>
 
  <div class="cpright"><button type="button" id="cancel">CANCELAR</button><button class="primary" type="submit" id="cpfSave">SALVAR</button></div></form>`);
  $('cancel').onclick=close;
@@ -11536,6 +11533,10 @@ function edit(a){
   if(!val('es')||value===null||x.paid!=null&&x.paid>value){alert('Confira o fornecedor e o valor (não pode ser inferior ao pago).');return;}
   if(!a&&(!Number.isInteger(n)||n<1||n>120)){alert('Informe de 1 a 120 parcelas.');return;}
   if(!a&&n>1&&!parcelCheck(rows,value,n).ok){refreshStatus();alert('Confira os vencimentos e os valores. A soma das parcelas deve ser igual ao valor total.');return;}
+  if(!a&&!validDue(val('ev'))){alert('Informe um vencimento válido.');return;}
+  const invoice=a?{ok:true,note:null}:cpPrepareNewInvoice(val('er'),val('eissue'),val('es'),value,n>1?rows.map(r=>r.due):[val('ev')],db.notes);
+  if(!invoice.ok){alert(invoice.error);return;}
+  if(invoice.pending&&!confirm('NF sem data de emissão. Salvar somente em contas a pagar, sem incluir no IR?'))return;
   const prepared=prepareBovine();if(!prepared.ok)return;const integration=prepared.integration;
   const y={...x,id:x.id||uid(),supplier:val('es').toUpperCase(),ref:val('er'),desc:val('ed'),costCenter:rememberCenter(val('ecc')),due:val('ev'),value,scope:cpAutomaticScope(val('es'),a),note:val('eo')};
   if(linkedLot)y.purchaseId=linkedLot;
@@ -11543,6 +11544,11 @@ function edit(a){
   let entries;
   if(a){Object.assign(a,y);entries=cpAccountGroup(a);}
   else {entries=n>1?parcelEntries(y,rows):[y];db.accounts.push(...entries);}
+  if(invoice.note){
+   const note={...invoice.note,id:uid(),links:entries.map(z=>z.id),isBovine:!!integration};
+   db.notes.push(note);
+   for(const entry of entries)entry.posted='SIM';
+  }
   if(integration){
    // As parcelas de um mesmo lançamento representam uma única compra.
    for(const z of entries){z.purchaseId=integration.lotId;z.costCenter=y.costCenter}

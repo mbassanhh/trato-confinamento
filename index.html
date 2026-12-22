@@ -2027,7 +2027,7 @@ img[alt="Marca Fazenda Nova Esperança"]{filter:url(#fazendaLogoCobre)!important
 
 <section id="visaoAbate" class="page">
  <div class="panel">
-  <div class="section-head"><div><h2>VISÃO DO ABATE</h2><p>Relatório geral das pesagens de saída, separado por localidade.</p></div></div>
+  <div class="section-head"><div><h2>VISÃO DO ABATE</h2><p>Relatório geral das pesagens de saída, separado por localidade e categoria.</p></div></div>
   <div style="display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap"><div class="field" style="max-width:230px"><label>DATA DO ABATE</label><input id="va_data" type="date" onchange="visaoAbateCarregar()"></div><button type="button" class="btn primary no-print" onclick="visaoAbateImprimir()">GERAR PDF</button></div>
   <div id="va_resultado" style="margin-top:16px"><div class="empty">Selecione a data do abate.</div></div>
  </div>
@@ -9979,8 +9979,11 @@ window.visaoAbateCarregar=async function(){
   parcialPorLocal.set(local,{media:mediaGmd(vendasLocal),validos:gmdsValidos(vendasLocal).length,total:vendasLocal.length});
  }
 
- const grupos=new Map();
- for(const x of animais){const p=pMap.get(x.pesagem_id||'SEM_PESAGEM'),local=String(x.localizacao||'SEM LOCALIDADE').trim().toUpperCase(),cat=String(x.categoria_animal||x.categoria||'SEM CATEGORIA').trim().toUpperCase();const key=local;if(!grupos.has(key))grupos.set(key,{p,local,rows:[]});grupos.get(key).rows.push(x);}
+ const grupos=new Map(),categoriasPorLocal=new Map();
+ const categoriaVisao=x=>{const raw=String(x.categoria_animal||x.categoria||'SEM CATEGORIA').trim().toUpperCase()||'SEM CATEGORIA';return ({VACA:'VACAS',VACAS:'VACAS',NOVILHA:'NOVILHAS',NOVILHAS:'NOVILHAS',BOI:'BOIS',BOIS:'BOIS',GARROTE:'GARROTES',GARROTES:'GARROTES',BEZERRO:'BEZERROS',BEZERROS:'BEZERROS',BEZERRA:'BEZERRAS',BEZERRAS:'BEZERRAS'})[raw]||raw;};
+ for(const x of animais){const p=pMap.get(x.pesagem_id||'SEM_PESAGEM'),local=String(x.localizacao||'SEM LOCALIDADE').trim().toUpperCase(),cat=categoriaVisao(x);const key=JSON.stringify([local,cat]);if(!grupos.has(key))grupos.set(key,{p,local,cat,rows:[]});grupos.get(key).rows.push(x);if(!categoriasPorLocal.has(local))categoriasPorLocal.set(local,new Set());categoriasPorLocal.get(local).add(cat);}
+ // O GMD FINAL BAIA continua sendo histórico da localidade: não duplicar seu peso no total quando há categorias distintas.
+ const historicoTotalizado=new Set();
  const dataBR=dia.split('-').reverse().join('/');
  const destino=[...new Set(pesagens.map(x=>x.destino).filter(Boolean))].map(esc).join(' / ');
  const pesoMedio=avg(animais,'peso_saida');const gmdMedio=mediaGmd(animais);
@@ -10001,7 +10004,7 @@ window.visaoAbateCarregar=async function(){
  };
 
  const resultadoColorido=(v)=>v===null||!Number.isFinite(v)||v===0?reais(v):'<span style="color:'+(v>0?'#087443':'#b42318')+';font-weight:800">'+reais(v)+'</span>';
- for(const g of [...grupos.values()].sort((x,y)=>x.local.localeCompare(y.local,'pt-BR'))){
+ for(const g of [...grupos.values()].sort((x,y)=>x.local.localeCompare(y.local,'pt-BR')||((x.cat==='VACAS'?0:x.cat==='NOVILHAS'?1:2)-(y.cat==='VACAS'?0:y.cat==='NOVILHAS'?1:2))||x.cat.localeCompare(y.cat,'pt-BR'))){ 
  const r=g.rows;
  // Cada linha individual possui somente os indicadores que os seus dados permitem calcular.
  const dados=r.map(x=>{
@@ -10032,12 +10035,13 @@ window.visaoAbateCarregar=async function(){
  const metrics=[null,null,met('pe'),met('ps'),met('pesoArroba'),met('carcArroba'),rc,met('dias'),met('gmd'),finalBaia,met('gdc'),met('diaria'),met('arrobas'),cst,met('apurado'),met('compra'),met('acumulado'),met('venda'),met('confinamento'),met('resultado')];
  const percent=v=>v===null?fmt(null):fmt(v)+'%';
  const renderers=[null,null,fmt,fmt,fmt,fmt,percent,v=>fmt(v,1),v=>fmt(v,3),v=>fmt(v,3),v=>fmt(v,3),reais,fmt,reais,resultadoColorido,reais,reais,reais,reais,resultadoColorido];
- const cells=[esc(g.local),String(r.length)];
+ const cells=[esc(g.local+(categoriasPorLocal.get(g.local)?.size>1?' — '+g.cat:'')),String(r.length)];
  for(let k=2;k<metrics.length;k++){
   const d=metrics[k],total=k===9?hist.total:r.length;
   cells.push(parcial(d.v,d.q,total,renderers[k]));
-  if(d.v!==null&&Number.isFinite(d.v)&&d.q>0){mediaColunas[k].soma+=d.v*d.q;mediaColunas[k].peso+=d.q;}
+  if(d.v!==null&&Number.isFinite(d.v)&&d.q>0&&(k!==9||!historicoTotalizado.has(g.local))){mediaColunas[k].soma+=d.v*d.q;mediaColunas[k].peso+=d.q;}
  }
+ historicoTotalizado.add(g.local);
  // Cada componente financeiro é totalizado pelo seu próprio conjunto válido, não pelo lote inteiro.
  financeiroAbate.qtd+=r.length;
  for(const f of dados){

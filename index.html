@@ -11724,8 +11724,32 @@ function renderReceivables(){
  $('cpbody').querySelectorAll('[data-r-edit]').forEach(b=>b.onclick=()=>receivableEdit(db.receivables.find(r=>r.id===b.dataset.rEdit)));
  $('cpbody').querySelectorAll('[data-r-pay]').forEach(b=>b.onclick=()=>receivablePay(db.receivables.find(r=>r.id===b.dataset.rPay)));
 }
+// Receita nova: salvar sobre a revisão mais recente, sem sobrescrever outras alterações.
+async function cpSaveNewReceivable(y){
+ if(busy||!db)return;cpHideStatus();busy=true;const token=loadToken,root=document.getElementById('privTest'),btn=$('cpform')?.querySelector('[type="submit"]');if(btn)btn.disabled=true;
+ try{
+  if(!await cpAuthorized())throw Error('SESSÃO ENCERRADA.');
+  const known=new Set(db.receivables.map(r=>r.id));
+  for(let attempt=0;attempt<3;attempt++){
+   if(token!==loadToken)return;
+   const read=await supa.from(TABLE).select('revisao,dados').eq('owner_id',OWNER).maybeSingle();
+   if(read.error)throw read.error;if(!read.data||!validState(read.data.dados))throw Error('Base de receitas indisponível.');
+   const latest=copy(read.data.dados);if(!Array.isArray(latest.receivables))latest.receivables=[];
+   if(latest.receivables.some(r=>r.id===y.id)){db=latest;revision=read.data.revisao;committed=copy(db);break;}
+   if(y.ref&&latest.receivables.some(r=>!known.has(r.id)&&norm(r.customer).trim()===norm(y.customer).trim()&&norm(r.ref).trim()===norm(y.ref).trim()))throw Error('Esta referência já foi lançada em outra janela. Confira antes de repetir.');
+   latest.receivables.push(y);
+   const write=await supa.from(TABLE).update({revisao:Number(read.data.revisao)+1,dados:latest,atualizado_em:new Date().toISOString()}).eq('owner_id',OWNER).eq('revisao',read.data.revisao).select('revisao').maybeSingle();
+   if(write.error)throw write.error;
+   if(token!==loadToken)return;
+   if(write.data){db=latest;revision=write.data.revisao;committed=copy(db);break;}
+   if(attempt===2)throw Error('Outra alteração está sendo gravada. Tente salvar novamente.');
+  }
+  if(token!==loadToken)return;ensureCenters();committed=copy(db);close();tab='CONTAS A RECEBER';query='';status='TODOS';period='MÊS';dueMonth=y.due.slice(0,7);page=0;render();$('cpstatusmsg').textContent='LANÇAMENTO SALVO COM SUCESSO.';cpShowStatus();
+ }catch(e){if(token===loadToken)alert('Receita NÃO salva: '+(e.message||e)+' Os dados permanecem no formulário.');}
+ finally{busy=false;if(btn)btn.disabled=false;}
+}
 function receivableEdit(r){
- const x=r||{customer:'',ref:'',desc:'',date:today(),due:today(),value:null,received:0,payment:'',note:''};
+ const x=r||{id:uid(),customer:'',ref:'',desc:'',date:today(),due:today(),value:null,received:0,payment:'',note:''};
  modal('<h2>'+(r?'EDITAR CONTA A RECEBER':'NOVO CONTAS A RECEBER')+'</h2><form id="cpform"><div class="cpgrid">'+
  field('CLIENTE / PAGADOR','rc',inp('rc',x.customer,'text','required maxlength="160"'))+
  field('NF / REFERÊNCIA','rr',inp('rr',x.ref,'text','maxlength="100"'))+
@@ -11741,8 +11765,8 @@ function receivableEdit(r){
   const value=parcelCents(val('ra')),customer=val('rc').toUpperCase(),ref=val('rr'),date=val('re'),due=val('rv');
   if(!customer||!val('rd')||!validDue(date)||!validDue(due)||due<date||value===null||value<=0||value<x.received){alert('Confira cliente, descrição, data de emissão, vencimento e valor. O valor não pode ser menor que o já recebido.');return;}
   if(ref&&db.receivables.some(z=>z.id!==r?.id&&norm(z.customer).trim()===norm(customer).trim()&&norm(z.ref).trim()===norm(ref).trim())&&!confirm('Já existe uma receita para este cliente e referência. Confirma que não se trata de duplicidade?'))return;
-  const y={...x,id:r?.id||uid(),customer,ref,desc:val('rd').toUpperCase(),date,due,value,note:val('ro')};
-  if(r)Object.assign(r,y);else db.receivables.push(y);
+  const y={...x,id:x.id,customer,ref,desc:val('rd').toUpperCase(),date,due,value,note:val('ro')};
+  if(!r){cpSaveNewReceivable(y);return;}Object.assign(r,y);
   close();tab='CONTAS A RECEBER';query='';status='TODOS';period='MÊS';dueMonth=due.slice(0,7);page=0;save();
  };
 }

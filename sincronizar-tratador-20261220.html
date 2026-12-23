@@ -1493,7 +1493,7 @@ async function consumoHistoricoRenderInterno(){
   let html='';
   for(const [kind,title] of [['CONSUMO_KG','CONSUMO DIÁRIO — KG'],['PERCENTUAL_PV_MS','CONSUMO DE MS — % DO PESO VIVO'],['MS_CAB_DIA','CONSUMO DE MS — KG/CABEÇA/DIA']]){
    const fonte=espelharCicloA5(kind==='MS_CAB_DIA'?msDados:dadosPVConfiaveis.filter(x=>x.indicador===kind),'data_referencia',trHojeISO());
-   const refs=kind==='MS_CAB_DIA'?[]:CONSUMO_PLANILHA_MEDIAS.filter(x=>x.indicador===kind).map(x=>continuidadeA5('BAIA A5',trHojeISO())&&consumoNorm(x.localizacao)==='BAIA A5'?{...x,media:CONSUMO_PLANILHA_MEDIAS.find(r=>r.indicador===kind&&consumoNorm(r.localizacao)==='BAIA A3')?.media??null}:x);
+   const refs=kind==='MS_CAB_DIA'?[]:CONSUMO_PLANILHA_MEDIAS.filter(x=>x.indicador===kind).map(x=>fonteBaseCiclo(consumoNorm(x.localizacao),trHojeISO())!==consumoNorm(x.localizacao)?{...x,media:CONSUMO_PLANILHA_MEDIAS.find(r=>r.indicador===kind&&consumoNorm(r.localizacao)===fonteBaseCiclo(consumoNorm(x.localizacao),trHojeISO()))?.media??null}:x);
    const keys=new Map(refs.map(x=>[consumoNorm(x.localizacao),x]));
    for(const x of fonte)if(!keys.has(consumoNorm(x.localizacao)))keys.set(consumoNorm(x.localizacao),{localizacao:x.localizacao,indicador:kind,media:null});
    for(const x of locaisDistribuicao)if(!keys.has(consumoNorm(x.localizacao)))keys.set(consumoNorm(x.localizacao),{localizacao:x.localizacao,indicador:kind,media:null});
@@ -3041,11 +3041,10 @@ async function carregarCiclosNutricionaisLocal(){
  ciclosNutricionaisLocal=mapa;
 }
 function inicioNovoCicloLocal(local,limite){return (ciclosNutricionaisLocal.get(_normalizaDiaria(local))||[]).filter(d=>d<=limite).sort().at(-1)||null;}
-// Continuidade integral A3 → A5 em 23/12/2026. Somente a consulta atual herda o histórico; registros físicos permanecem intactos.
-function continuidadeA5(local,limite){return _normalizaDiaria(local)==='BAIA A5'&&limite>='2026-12-23'&&!inicioNovoCicloLocal('BAIA A5',limite);}
-function fonteBaseCiclo(local,limite){return continuidadeA5(local,limite)?'BAIA A3':local;}
-function fonteDiaCiclo(local,dia,limite){return continuidadeA5(local,limite)&&dia<'2026-12-23'?'BAIA A3':local;}
-function espelharCicloA5(rows,campoData,limite){if(!continuidadeA5('BAIA A5',limite))return rows;return [...rows.filter(x=>!(_normalizaDiaria(x.localizacao)==='BAIA A5'&&x[campoData]<'2026-12-23')),...rows.filter(x=>_normalizaDiaria(x.localizacao)==='BAIA A3'&&x[campoData]<'2026-12-23').map(x=>({...x,localizacao:'BAIA A5'}))];}
+// Continuidade integral A3 → A5 e B5 → A3 em 23/12/2026. Registros físicos permanecem intactos; fontes simultâneas, sem encadear os lotes.
+function fonteBaseCiclo(local,limite){const chave=_normalizaDiaria(local);if(limite<'2026-12-23'||inicioNovoCicloLocal(chave,limite))return local;return chave==='BAIA A5'?'BAIA A3':chave==='BAIA A3'?'BAIA B5':local;}
+function fonteDiaCiclo(local,dia,limite){return dia<'2026-12-23'?fonteBaseCiclo(local,limite):local;}
+function espelharCicloA5(rows,campoData,limite){const destinos=['BAIA A5','BAIA A3'].filter(d=>fonteBaseCiclo(d,limite)!==d);return [...rows.filter(x=>!(destinos.includes(_normalizaDiaria(x.localizacao))&&x[campoData]<'2026-12-23')),...destinos.flatMap(d=>rows.filter(x=>_normalizaDiaria(x.localizacao)===fonteBaseCiclo(d,limite)&&x[campoData]<'2026-12-23').map(x=>({...x,localizacao:d})))];}
 function mediaDiariaCicloLocal(local,ref,serie,limite){
  const inicio=inicioNovoCicloLocal(local,limite);
  if(!inicio)return mediaDiariaComReferencia(ref,serie,limite);
@@ -3392,7 +3391,7 @@ async function finPrepararCustosLeilao(registros){
   const ref=window.__mediaHistoricaReferenciaFinanceiro[sistema+'|'+fonteBaseCiclo(chave,limite)]||window.__mediaHistoricaReferenciaFinanceiro['SEMI|'+fonteBaseCiclo(chave,limite)]||null;
   const inicioNovo=inicioNovoCicloLocal(chave,limite);
   const baseDias=!inicioNovo&&ref&&ref.ate<limite?Number(ref.dias)||0:0;
-  const posteriores=(continuidadeA5(chave,limite)?[...(porLocal.get('BAIA A3')||[]).filter(d=>d.data_trato<'2026-12-23'),...(porLocal.get(chave)||[]).filter(d=>d.data_trato>='2026-12-23')]:(porLocal.get(chave)||[])).filter(d=>d.data_trato<limite&&(!inicioNovo||d.data_trato>=inicioNovo)&&(!ref||!baseDias||d.data_trato>ref.ate));
+  const posteriores=(fonteBaseCiclo(chave,limite)!==chave?[...(porLocal.get(fonteBaseCiclo(chave,limite))||[]).filter(d=>d.data_trato<'2026-12-23'),...(porLocal.get(chave)||[]).filter(d=>d.data_trato>='2026-12-23')]:(porLocal.get(chave)||[])).filter(d=>d.data_trato<limite&&(!inicioNovo||d.data_trato>=inicioNovo)&&(!ref||!baseDias||d.data_trato>ref.ate));
   const n=baseDias+posteriores.length;
   return n?(baseDias*Number(ref?.media||0)+posteriores.reduce((t,d)=>t+Number(d.custo_diaria_cabeca),0))/n:null;
  };

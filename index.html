@@ -9986,7 +9986,7 @@ window.visaoAbateCarregar=async function(){
  }
 
  const grupos=new Map(),categoriasPorLocal=new Map();
- const categoriaVisao=x=>{const raw=String(x.categoria_animal||x.categoria||'SEM CATEGORIA').trim().toUpperCase()||'SEM CATEGORIA';return ({VACA:'VACAS',VACAS:'VACAS',NOVILHA:'NOVILHAS',NOVILHAS:'NOVILHAS',BOI:'BOIS',BOIS:'BOIS',GARROTE:'GARROTES',GARROTES:'GARROTES',BEZERRO:'BEZERROS',BEZERROS:'BEZERROS',BEZERRA:'BEZERRAS',BEZERRAS:'BEZERRAS'})[raw]||raw;};
+ const categoriaVisao=x=>{const raw=String(x.categoria_animal||x.categoria||'').trim().toUpperCase();return raw==='VACA'||raw==='VACAS'?'VACAS':raw==='NOVILHA'||raw==='NOVILHAS'?'NOVILHAS':'';};
  for(const x of animais){const p=pMap.get(x.pesagem_id||'SEM_PESAGEM'),local=String(x.localizacao||'SEM LOCALIDADE').trim().toUpperCase(),cat=categoriaVisao(x);const key=JSON.stringify([local,cat]);if(!grupos.has(key))grupos.set(key,{p,local,cat,rows:[]});grupos.get(key).rows.push(x);if(!categoriasPorLocal.has(local))categoriasPorLocal.set(local,new Set());categoriasPorLocal.get(local).add(cat);}
  // O GMD FINAL BAIA continua sendo histórico da localidade: não duplicar seu peso no total quando há categorias distintas.
  const historicoTotalizado=new Set();
@@ -10042,7 +10042,7 @@ window.visaoAbateCarregar=async function(){
  const metrics=[null,null,met('pe'),met('ps'),met('pesoArroba'),met('carcArroba'),rc,met('dias'),met('gmd'),finalBaia,met('gdc'),met('diaria'),met('arrobas'),cst,met('apurado'),met('compra'),met('acumulado'),met('venda'),met('confinamento'),met('custoTotal'),met('resultado')];
  const percent=v=>v===null?fmt(null):fmt(v)+'%';
  const renderers=[null,null,fmt,fmt,fmt,fmt,percent,v=>fmt(v,1),v=>fmt(v,3),v=>fmt(v,3),v=>fmt(v,3),reais,fmt,reais,resultadoColorido,reais,reais,reais,reais,reais,resultadoColorido];
- const cells=[esc(g.local+(categoriasPorLocal.get(g.local)?.size>1?' — '+g.cat:'')),String(r.length)];
+ const cells=[esc(g.local+(g.cat&&categoriasPorLocal.get(g.local)?.size>1?' — '+g.cat:'')),String(r.length)];
  for(let k=2;k<metrics.length;k++){
   const d=metrics[k],total=k===9?hist.total:r.length;
   cells.push(parcial(d.v,d.q,total,renderers[k]));

@@ -871,7 +871,7 @@ async function diariasHistorico(){
     // Custos fechados prevalecem; os dias posteriores podem ser calculados em memória
     // exclusivamente com MN realizada, custo histórico do kg MN e lotação da própria data.
     // Não duplicar nem regravar os fechamentos já existentes.
-    const historico=rows.filter(x=>norm(x.localizacao)===local&&(norm(x.sistema)===si||(si==='CONFINAMENTO'&&(/^PASTO [AB][12]$/.test(local)||local==='PASTO A1 LD CONF')&&norm(x.sistema)==='SEMI'))).map(x=>local==='BAIA A1'&&x.data_trato==='2026-10-27'&&Number(x.quantidade_animais)===16?{...x,quantidade_animais:64,custo_diaria_cabeca:Number(x.custo_diaria_cabeca)/4}:x);
+    const historico=rows.filter(x=>norm(x.localizacao)===fonteDiaCiclo(local,x.data_trato,(document.getElementById('diarias_data')?.value)||trHojeISO())&&(norm(x.sistema)===si||(si==='CONFINAMENTO'&&(/^PASTO [AB][12]$/.test(local)||local==='PASTO A1 LD CONF')&&norm(x.sistema)==='SEMI'))).map(x=>local==='BAIA A1'&&x.data_trato==='2026-10-27'&&Number(x.quantidade_animais)===16?{...x,quantidade_animais:64,custo_diaria_cabeca:Number(x.custo_diaria_cabeca)/4}:x);
     const datasFechadas=new Set(historico.map(x=>x.data_trato));
     for(const [chave,calc] of diariasCalculadas){
      if(norm(calc.localizacao)!==local||norm(calc.sistema)!==si||datasFechadas.has(calc.data_trato))continue;
@@ -881,14 +881,14 @@ async function diariasHistorico(){
     // A planilha CONTROLE DE INSUMOS / CONSUMO DIARIO é a base oficial.
     // Cada referência traz a média, a quantidade de dias e a última data já incluída.
     // Acrescentar SOMENTE dias posteriores, com animais, sem duplicar o histórico.
-    const ref=MEDIA_HISTORICA_REFERENCIA_22_10[si+'|'+local]||null;
+    const ref=MEDIA_HISTORICA_REFERENCIA_22_10[si+'|'+fonteBaseCiclo(local,(document.getElementById('diarias_data')?.value)||trHojeISO())]||null;
     const diasBase=ref&&Number(ref.dias)>0?Number(ref.dias):0;
     const posteriores=validos.filter(x=>ref&&x.data_trato>ref.ate);
     const media=diasBase
       ?(Number(ref.media)*diasBase+posteriores.reduce((acc,x)=>acc+Number(x.custo_diaria_cabeca),0))/(diasBase+posteriores.length)
       :(validos.length?validos.reduce((acc,x)=>acc+Number(x.custo_diaria_cabeca),0)/validos.length:null);
     const ultima=validos.slice().sort((a,b)=>b.data_trato.localeCompare(a.data_trato))[0];
-    const planilhaLocal=DIARIAS_OFICIAIS_PLANILHA_26_10[local]||{};
+    const planilhaLocal=DIARIAS_OFICIAIS_PLANILHA_26_10[fonteBaseCiclo(local,(document.getElementById('diarias_data')?.value)||trHojeISO())]||{};
     const ultimaPlanilha=Object.keys(planilhaLocal).sort().reverse()[0];
     const ultimaData=ultima?ultima.data_trato:null;
     // DIÁRIA ATUAL: média acumulada das diárias do período; não usar último fechamento.
@@ -899,7 +899,7 @@ async function diariasHistorico(){
     const mediaHistorica=ref&&Number(ref.dias)>0&&Number.isFinite(Number(ref.media))?Number(ref.media):null;
 
     html+='<tr><td>'+esc(local==='VINHACA'?'VINHAÇA':local)+'</td><td><b>'+(atual===null?'—':dinheiro(atual))+'</b></td><td><b>'+(mediaHistorica===null?'—':dinheiro(mediaHistorica))+'</b></td>';
-    for(const dia of diasExibidos){const r=historico.find(x=>x.data_trato===dia)||diariasCalculadas.get(dia+'|'+si+'|'+local);const a1Conflito=false;const t=tratos.find(x=>x.data_trato===dia&&norm(x.localizacao)===local&&(norm(x.sistema)===si||(si==='CONFINAMENTO'&&(/^PASTO [AB][12]$/.test(local)||local==='PASTO A1 LD CONF')&&norm(x.sistema)==='SEMI')));const kg=t?totalTrato(t):0;html+='<td>'+(a1Conflito?'<strong style="color:#b45309" title="27/10: 16 animais na leitura, movimentação A1/B3/A5 pendente de conciliação com a distribuição">CONFERIR LOTAÇÃO (27/10)</strong>':Object.prototype.hasOwnProperty.call(planilhaLocal,dia)?'<span title="VALOR CONFERIDO NA PLANILHA CONSUMO DIARIO">'+dinheiro(planilhaLocal[dia])+'</span>':r&&r.custo_diaria_cabeca!=null&&Number.isFinite(Number(r.custo_diaria_cabeca))?'<span title="Diária calculada: MN distribuída × custo real kg MN ÷ lotação da data. Não altera o banco.">'+dinheiro(r.custo_diaria_cabeca)+'</span>':t&&kg>0?'<strong style="color:#b45309" title="Existe trato realizado ('+kg.toLocaleString('pt-BR')+' kg), mas não há diária financeira fechada correspondente">CUSTO PENDENTE ('+kg.toLocaleString('pt-BR')+' KG)</strong>':t?'<span title="Trato lançado com distribuição zero">0 KG REGISTRADO</span>':'<span title="Não existe lançamento de trato realizado para este local nesta data">SEM LANÇAMENTO</span>')+'</td>';}
+    for(const dia of diasExibidos){const r=historico.find(x=>x.data_trato===dia)||diariasCalculadas.get(dia+'|'+si+'|'+local);const a1Conflito=false;const t=tratos.find(x=>x.data_trato===dia&&norm(x.localizacao)===fonteDiaCiclo(local,dia,dataLimite)&&(norm(x.sistema)===si||(si==='CONFINAMENTO'&&(/^PASTO [AB][12]$/.test(local)||local==='PASTO A1 LD CONF')&&norm(x.sistema)==='SEMI')));const kg=t?totalTrato(t):0;html+='<td>'+(a1Conflito?'<strong style="color:#b45309" title="27/10: 16 animais na leitura, movimentação A1/B3/A5 pendente de conciliação com a distribuição">CONFERIR LOTAÇÃO (27/10)</strong>':Object.prototype.hasOwnProperty.call(planilhaLocal,dia)?'<span title="VALOR CONFERIDO NA PLANILHA CONSUMO DIARIO">'+dinheiro(planilhaLocal[dia])+'</span>':r&&r.custo_diaria_cabeca!=null&&Number.isFinite(Number(r.custo_diaria_cabeca))?'<span title="Diária calculada: MN distribuída × custo real kg MN ÷ lotação da data. Não altera o banco.">'+dinheiro(r.custo_diaria_cabeca)+'</span>':t&&kg>0?'<strong style="color:#b45309" title="Existe trato realizado ('+kg.toLocaleString('pt-BR')+' kg), mas não há diária financeira fechada correspondente">CUSTO PENDENTE ('+kg.toLocaleString('pt-BR')+' KG)</strong>':t?'<span title="Trato lançado com distribuição zero">0 KG REGISTRADO</span>':'<span title="Não existe lançamento de trato realizado para este local nesta data">SEM LANÇAMENTO</span>')+'</td>';}
     html+='</tr>';
    }
    html+='</tbody></table></div>';
@@ -1492,8 +1492,8 @@ async function consumoHistoricoRenderInterno(){
   const diasPorLocalPV=new Map();
   let html='';
   for(const [kind,title] of [['CONSUMO_KG','CONSUMO DIÁRIO — KG'],['PERCENTUAL_PV_MS','CONSUMO DE MS — % DO PESO VIVO'],['MS_CAB_DIA','CONSUMO DE MS — KG/CABEÇA/DIA']]){
-   const fonte=kind==='MS_CAB_DIA'?msDados:dadosPVConfiaveis.filter(x=>x.indicador===kind);
-   const refs=kind==='MS_CAB_DIA'?[]:CONSUMO_PLANILHA_MEDIAS.filter(x=>x.indicador===kind);
+   const fonte=espelharCicloA5(kind==='MS_CAB_DIA'?msDados:dadosPVConfiaveis.filter(x=>x.indicador===kind),'data_referencia',trHojeISO());
+   const refs=kind==='MS_CAB_DIA'?[]:CONSUMO_PLANILHA_MEDIAS.filter(x=>x.indicador===kind).map(x=>continuidadeA5('BAIA A5',trHojeISO())&&consumoNorm(x.localizacao)==='BAIA A5'?{...x,media:CONSUMO_PLANILHA_MEDIAS.find(r=>r.indicador===kind&&consumoNorm(r.localizacao)==='BAIA A3')?.media??null}:x);
    const keys=new Map(refs.map(x=>[consumoNorm(x.localizacao),x]));
    for(const x of fonte)if(!keys.has(consumoNorm(x.localizacao)))keys.set(consumoNorm(x.localizacao),{localizacao:x.localizacao,indicador:kind,media:null});
    for(const x of locaisDistribuicao)if(!keys.has(consumoNorm(x.localizacao)))keys.set(consumoNorm(x.localizacao),{localizacao:x.localizacao,indicador:kind,media:null});
@@ -1507,7 +1507,7 @@ async function consumoHistoricoRenderInterno(){
     if(!localVisivel(loc))continue;
     const inicioNovo=inicioNovoCicloLocal(loc,trHojeISO());
     const vs=subset.filter(d=>!inicioNovo||d>=inicioNovo).map(d=>m.get(loc+'|'+d)).filter(x=>x!==undefined);
-    const historicoPlanilha=kind==='MS_CAB_DIA'?[]:CONSUMO_PLANILHA_DADOS.filter(x=>x.indicador===kind&&consumoNorm(x.localizacao)===loc&&!(sgSemAnimais.has(loc)&&x.data_referencia<'2026-10-30'));
+    const historicoPlanilha=kind==='MS_CAB_DIA'?[]:CONSUMO_PLANILHA_DADOS.filter(x=>x.indicador===kind&&consumoNorm(x.localizacao)===fonteBaseCiclo(loc,trHojeISO())&&!(sgSemAnimais.has(loc)&&x.data_referencia<'2026-10-30'));
     const datasBase=new Set(historicoPlanilha.map(x=>x.data_referencia));
     const ultimaDataBase=historicoPlanilha.map(x=>x.data_referencia).sort().at(-1)||'';
     const novosDias=fonte.filter(x=>consumoNorm(x.localizacao)===loc&&x.data_referencia>ultimaDataBase&&!datasBase.has(x.data_referencia));
@@ -1520,7 +1520,7 @@ async function consumoHistoricoRenderInterno(){
     const dias=kind==='MS_CAB_DIA'?(diasPorLocalPV.get(loc)??null):diasHistorico;
     const row={localidade:ref.localizacao,loc,media,dias};linhas.push(row);
     html+='<tr><td>'+esc(ref.localizacao)+'</td>'+(kind==='CONSUMO_KG'?'':'<td>'+(dias===null?'—':dias)+'</td>')+'<td><b>'+fmt(media,kind)+'</b></td>';
-    for(const dia of subset){const v=m.get(loc+'|'+dia);const mn=consumoPorDia.get(loc+'|'+dia);html+='<td>'+(v===undefined?(kind==='PERCENTUAL_PV_MS'&&mn>0?'<span title="Consumo registrado, mas sem peso vivo confirmado para calcular %MS">PESO PENDENTE</span>':'—'):fmt(v,kind))+'</td>';}
+    for(const dia of subset){const v=m.get(loc+'|'+dia);const mn=consumoPorDia.get(fonteDiaCiclo(loc,dia,trHojeISO())+'|'+dia);html+='<td>'+(v===undefined?(kind==='PERCENTUAL_PV_MS'&&mn>0?'<span title="Consumo registrado, mas sem peso vivo confirmado para calcular %MS">PESO PENDENTE</span>':'—'):fmt(v,kind))+'</td>';}
     html+='</tr>';
    }
    html+='</tbody></table></div>';
@@ -3014,13 +3014,13 @@ function diariaMediaOficialDosDados(local,limite,fonte,sistema=null){
  const {rows,diariasCalculadas}=fonte;
  const si=sistema||((MEDIA_HISTORICA_REFERENCIA_22_10['CONFINAMENTO|'+chave]||/^BAIA |^PASTO [AB][12]$/.test(chave)||rows.some(x=>norm(x.localizacao)===chave&&norm(x.sistema)==='CONFINAMENTO'))?'CONFINAMENTO':'SEMI');
  const confMigrado=si==='CONFINAMENTO'&&(/^PASTO [AB][12]$/.test(chave)||chave==='PASTO A1 LD CONF');
- const pertence=x=>norm(x.localizacao)===chave&&(norm(x.sistema)===si||(confMigrado&&norm(x.sistema)==='SEMI'));
+ const pertence=x=>norm(x.localizacao)===fonteDiaCiclo(chave,x.data_trato,fim)&&(norm(x.sistema)===si||(confMigrado&&norm(x.sistema)==='SEMI'));
  const historico=rows.filter(pertence).map(x=>chave==='BAIA A1'&&x.data_trato==='2026-10-27'&&Number(x.quantidade_animais)===16?{...x,quantidade_animais:64,custo_diaria_cabeca:Number(x.custo_diaria_cabeca)/4}:x);
  const datas=new Set(historico.map(x=>x.data_trato));
  for(const x of diariasCalculadas.values())if(pertence(x)&&!datas.has(x.data_trato)&&x.custo_diaria_cabeca!=null&&Number(x.quantidade_animais)>0&&Number.isFinite(Number(x.custo_diaria_cabeca)))historico.push(x);
  const serie=new Map();for(const x of historico)if(x.data_trato<=fim&&x.custo_diaria_cabeca!=null&&Number(x.quantidade_animais)>0&&Number.isFinite(Number(x.custo_diaria_cabeca)))serie.set(x.data_trato,Number(x.custo_diaria_cabeca));
- for(const [d,v] of Object.entries(DIARIAS_OFICIAIS_PLANILHA_26_10[chave]||{}))if(d<=fim&&v!=null&&Number.isFinite(Number(v)))serie.set(d,Number(v));
- const media=mediaDiariaCicloLocal(chave,MEDIA_HISTORICA_REFERENCIA_22_10[si+'|'+chave]||null,serie,fim);
+ for(const [d,v] of Object.entries(DIARIAS_OFICIAIS_PLANILHA_26_10[fonteBaseCiclo(chave,fim)]||{}))if(d<=fim&&v!=null&&Number.isFinite(Number(v)))serie.set(d,Number(v));
+ const media=mediaDiariaCicloLocal(chave,MEDIA_HISTORICA_REFERENCIA_22_10[si+'|'+fonteBaseCiclo(chave,fim)]||null,serie,fim);
  return media===null?null:Math.round((media+Number.EPSILON)*100)/100;
 }
 async function diariaMediaPeriodoUnificada(local,limite,inicioCiclo){
@@ -3041,6 +3041,11 @@ async function carregarCiclosNutricionaisLocal(){
  ciclosNutricionaisLocal=mapa;
 }
 function inicioNovoCicloLocal(local,limite){return (ciclosNutricionaisLocal.get(_normalizaDiaria(local))||[]).filter(d=>d<=limite).sort().at(-1)||null;}
+// Continuidade integral A3 → A5 em 23/12/2026. Somente a consulta atual herda o histórico; registros físicos permanecem intactos.
+function continuidadeA5(local,limite){return _normalizaDiaria(local)==='BAIA A5'&&limite>='2026-12-23'&&!inicioNovoCicloLocal('BAIA A5',limite);}
+function fonteBaseCiclo(local,limite){return continuidadeA5(local,limite)?'BAIA A3':local;}
+function fonteDiaCiclo(local,dia,limite){return continuidadeA5(local,limite)&&dia<'2026-12-23'?'BAIA A3':local;}
+function espelharCicloA5(rows,campoData,limite){if(!continuidadeA5('BAIA A5',limite))return rows;return [...rows.filter(x=>!(_normalizaDiaria(x.localizacao)==='BAIA A5'&&x[campoData]<'2026-12-23')),...rows.filter(x=>_normalizaDiaria(x.localizacao)==='BAIA A3'&&x[campoData]<'2026-12-23').map(x=>({...x,localizacao:'BAIA A5'}))];}
 function mediaDiariaCicloLocal(local,ref,serie,limite){
  const inicio=inicioNovoCicloLocal(local,limite);
  if(!inicio)return mediaDiariaComReferencia(ref,serie,limite);
@@ -3384,10 +3389,10 @@ async function finPrepararCustosLeilao(registros){
  const media=(local,limite)=>{
   const chave=normal(local);
   const sistema=(chave.startsWith('BAIA ')||chave==='VINHACA'||chave==='BARRACAO'||chave==='CASINHA CARLINHOS'||/^PASTO [AB][12]$/.test(chave)||chave==='SEDE PIQUETE'||chave.startsWith('PIQUETEAMENTO ')||chave==='MOMBACA')?'CONFINAMENTO':'SEMI';
-  const ref=window.__mediaHistoricaReferenciaFinanceiro[sistema+'|'+chave]||window.__mediaHistoricaReferenciaFinanceiro['SEMI|'+chave]||null;
+  const ref=window.__mediaHistoricaReferenciaFinanceiro[sistema+'|'+fonteBaseCiclo(chave,limite)]||window.__mediaHistoricaReferenciaFinanceiro['SEMI|'+fonteBaseCiclo(chave,limite)]||null;
   const inicioNovo=inicioNovoCicloLocal(chave,limite);
   const baseDias=!inicioNovo&&ref&&ref.ate<limite?Number(ref.dias)||0:0;
-  const posteriores=(porLocal.get(chave)||[]).filter(d=>d.data_trato<limite&&(!inicioNovo||d.data_trato>=inicioNovo)&&(!ref||!baseDias||d.data_trato>ref.ate));
+  const posteriores=(continuidadeA5(chave,limite)?[...(porLocal.get('BAIA A3')||[]).filter(d=>d.data_trato<'2026-12-23'),...(porLocal.get(chave)||[]).filter(d=>d.data_trato>='2026-12-23')]:(porLocal.get(chave)||[])).filter(d=>d.data_trato<limite&&(!inicioNovo||d.data_trato>=inicioNovo)&&(!ref||!baseDias||d.data_trato>ref.ate));
   const n=baseDias+posteriores.length;
   return n?(baseDias*Number(ref?.media||0)+posteriores.reduce((t,d)=>t+Number(d.custo_diaria_cabeca),0))/n:null;
  };
@@ -3744,9 +3749,10 @@ async function carregarVisaoPesoEstimado(){
   const norm=x=>String(x||'').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').replace(/^CONF /,'BAIA ');
   const conf=new Set(['VINHACA','BARRACAO','BAIA A1','BAIA A2','BAIA A3','BAIA A4','BAIA A5','BAIA B1','BAIA B2','BAIA B3','BAIA B4','BAIA B5']);
   const hoje=new Date();hoje.setHours(12,0,0,0);
+  await carregarCiclosNutricionaisLocal();
   const grupos=new Map(),custos=new Map(),pvSalvo=new Map();
-  for(const x of pvHist.data||[]){const local=norm(x.localizacao);if(!pvSalvo.has(local)&&x.valor!=null)pvSalvo.set(local,Number(x.valor));}
-  for(const x of c.data||[]){
+  for(const x of espelharCicloA5(pvHist.data||[],'data_referencia',trHojeISO()).sort((a,b)=>b.data_referencia.localeCompare(a.data_referencia))){const local=norm(x.localizacao);if(!pvSalvo.has(local)&&x.valor!=null)pvSalvo.set(local,Number(x.valor));}
+  for(const x of espelharCicloA5(c.data||[],'data_trato',trHojeISO()).sort((a,b)=>b.data_trato.localeCompare(a.data_trato))){
    const local=norm(x.localizacao);
    if(!custos.has(local))custos.set(local,x);
   }
@@ -3924,7 +3930,7 @@ async function renderDashboardEstoque(){
   const taxaZoo=(chave,padrao)=>Number.isFinite(zooGanhos[chave])&&zooGanhos[chave]>0?zooGanhos[chave]:padrao;
   const norm=n=>String(n||'').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').replace(/^CONF /,'BAIA ').replace(/^SAO GUILHERME CIMA$/,'SAO GUILHERME ALTO');
   const ultimosCustos=new Map(), mediasDiarias=new Map(), historicosDash=new Map();
-  if(!custosDash.error)(custosDash.data||[]).forEach(r=>{
+  if(!custosDash.error)espelharCicloA5(custosDash.data||[],'data_trato',trHojeISO()).sort((a,b)=>b.data_trato.localeCompare(a.data_trato)).forEach(r=>{
     const chave=norm(r.localizacao);
     if(!ultimosCustos.has(chave))ultimosCustos.set(chave,r);
     if(!historicosDash.has(chave))historicosDash.set(chave,[]);
@@ -3933,9 +3939,9 @@ async function renderDashboardEstoque(){
   // Fonte única: mesma média histórica ponderada utilizada em DIÁRIAS.
   // Preserva dias históricos anteriores a 26/10 e evita duplicá-los.
   for(const [chave,historico] of historicosDash){
-    const ref=MEDIA_HISTORICA_REFERENCIA_22_10['CONFINAMENTO|'+chave]||MEDIA_HISTORICA_REFERENCIA_22_10['SEMI|'+chave]||null;
+    const ref=MEDIA_HISTORICA_REFERENCIA_22_10['CONFINAMENTO|'+fonteBaseCiclo(chave,trHojeISO())]||MEDIA_HISTORICA_REFERENCIA_22_10['SEMI|'+fonteBaseCiclo(chave,trHojeISO())]||null;
     const serie=new Map();for(const r of historico)if(r.custo_diaria_cabeca!=null&&Number.isFinite(Number(r.custo_diaria_cabeca))&&Number(r.quantidade_animais)>0)serie.set(r.data_trato,Number(r.custo_diaria_cabeca));
-    for(const [d,v] of Object.entries(DIARIAS_OFICIAIS_PLANILHA_26_10[chave]||{}))if(v!=null&&Number.isFinite(Number(v)))serie.set(d,Number(v));
+    for(const [d,v] of Object.entries(DIARIAS_OFICIAIS_PLANILHA_26_10[fonteBaseCiclo(chave,trHojeISO())]||{}))if(v!=null&&Number.isFinite(Number(v)))serie.set(d,Number(v));
     const media=mediaDiariaCicloLocal(chave,ref,serie,trHojeISO());if(media!==null)mediasDiarias.set(chave,{soma:media,dias:1});
   }
   // Localidades sem lançamentos novos continuam exibindo sua referência histórica.

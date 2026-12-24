@@ -4927,7 +4927,7 @@ async function trLocaisConfinamentoOficiais(dia){
    if(notaValidacao.error)throw notaValidacao.error;
    const notaPorLocal=new Map((notaValidacao.data||[]).map(x=>[chaveOficial(x.localizacao),Number(x.quantidade_kg)]));
    const configOficial=new Map();
-   if(Object.values(pacote.registros||{}).some(r=>r.__sistema==='CONFINAMENTO'&&(!Array.isArray(r.__tratos_ajustados)||r.__tratos_ajustados.length!==4))){
+   { // Parâmetros oficiais também distinguem trato dispensado de trato inexistente.
     const q=await supa.from('tratos_configuracao_currais').select('localizacao,percentuais');
     if(q.error)throw q.error;
     for(const x of q.data||[])if(Array.isArray(x.percentuais)&&x.percentuais.length===4&&x.percentuais.every(v=>Number.isFinite(Number(v))&&Number(v)>=0)&&Math.abs(x.percentuais.reduce((a,b)=>a+Number(b),0)-100)<.01)configOficial.set(chaveOficial(x.localizacao),x.percentuais.map(Number));
@@ -4955,14 +4955,14 @@ async function trLocaisConfinamentoOficiais(dia){
       const pesos=divisao.map((v,i)=>pendentes.includes(i)?v:0);
       // Uma publicação completa com previsão pendente zero é uma decisão oficial.
       // Não criar trato inexistente para absorver saldo matemático (ex.: PASTO B1).
-      if(!pesos.some(v=>v>0)){divisao.fill(0);locais.push({nome:r.__local,divisao,realizados:valoresRealizados});continue;}
+      if(!pesos.some(v=>v>0)){divisao.fill(0);locais.push({nome:r.__local,divisao,realizados:valoresRealizados,percentuais:configOficial.get(chaveOficial(r.__local))||null});continue;}
 
       const ativos=pendentes.filter(i=>pesos[i]>0), soma=pesos.reduce((a,b)=>a+b,0);
       divisao.fill(0); let restante=saldoOficial;
       ativos.forEach((i,pos)=>{const v=pos===ativos.length-1?restante:Math.min(restante,Math.round(saldoOficial*pesos[i]/soma));divisao[i]=v;restante-=v;});
       if(Math.abs(divisao.reduce((a,b)=>a+b,0)-saldoOficial)>0.01)throw Error('SALDO ADMINISTRATIVO INVÁLIDO: '+r.__local);
     }else if(Math.abs(somaDivisao-totalOficial)>0.01&&!(descontoOficial>0&&divisao[0]===0&&Math.abs(somaDivisao-(totalOficial-descontoOficial))<=0.01))throw Error('PREVISÃO ADMINISTRATIVA INVÁLIDA: '+r.__local);
-    locais.push({nome:r.__local,divisao,realizados:valoresRealizados});
+    locais.push({nome:r.__local,divisao,realizados:valoresRealizados,percentuais:configOficial.get(chaveOficial(r.__local))||null});
    }
  return locais;
 }
@@ -5151,7 +5151,7 @@ async function tgHomCarregarFicha(){
   }
   // Carga 4: mesma fonte oficial das cargas 1-3; não substituir por leitura antiga.
   if(!vigente())return;
-  tgHomFicha={dia,sistema:sistemaSolicitado,planos,sobraRecebidaKg:sobra,versaoDieta:String(versao.id),origem:sistemaSolicitado==='CONFINAMENTO'?'PUBLICAÇÃO ADMINISTRATIVA':'GRADE/LEITURAS SEMI',gradeDisponivel};
+  tgHomFicha={dia,sistema:sistemaSolicitado,planos,parametrizacao:Object.fromEntries(locais.filter(l=>Array.isArray(l.percentuais)).map(l=>[tgOrdemChave(l.nome),l.percentuais])),sobraRecebidaKg:sobra,versaoDieta:String(versao.id),origem:sistemaSolicitado==='CONFINAMENTO'?'PUBLICAÇÃO ADMINISTRATIVA':'GRADE/LEITURAS SEMI',gradeDisponivel};
   try{localStorage.setItem('tg_offline_ficha_'+dia+'_'+sistemaSolicitado,JSON.stringify(tgHomFicha));}catch(cacheError){console.warn('CACHE DE PREVISÕES NÃO SALVO',cacheError);}
  }catch(e){
   if(!vigente())return;
@@ -5541,7 +5541,7 @@ function tgProdFilaAdicionar(n,d){
    for(const k of [1,2,3,4])for(const c of tgHomFicha?.planos?.[k]?.currais||[]){
     const chaveNome=tgProdNome(c[0]);if(!conhecidos.has(chaveNome))conhecidos.set(chaveNome,c[0]);
    }
-   for(const [chaveNome,nome] of conhecidos)if(!presentes.has(chaveNome))itens.push({nome,previsto:0,id:null,realizado:0});
+   for(const [chaveNome,nome] of conhecidos)if(!presentes.has(chaveNome)&&Number(tgHomFicha?.parametrizacao?.[tgOrdemChave(nome)]?.[3])>0)itens.push({nome,previsto:0,id:null,realizado:0});
   }
   if(itens.length)fila.push({chave,dia,sistema,n,etapa,versao:d.versaoDieta||tgHomFicha?.versaoDieta||null,itens});
  }
@@ -5598,7 +5598,13 @@ async function tgProdEnviar(x){
  }
  if(x.etapa==='currais'){
   const r=await supa.from('tratos_realizados').select('*').eq('data_trato',x.dia).eq('sistema',x.sistema);if(r.error)throw r.error;
-  for(const i of x.itens){const a=r.data.find(v=>tgProdNome(v.localizacao)===tgProdNome(i.nome)),campo='trato_'+x.n;
+  // Fila legada: descartar APENAS zeros automáticos sem confirmação em trato inexistente.
+   const automaticos=x.itens.some(i=>Number(i.realizado)===0&&Number(i.previsto)===0&&!i.responsavel&&!i.registrado_em);
+   const cfg=automaticos?await supa.from('tratos_configuracao_currais').select('localizacao,percentuais,atualizado_em'):{data:[]};if(cfg.error)throw cfg.error;
+   const mapaCfg=new Map((cfg.data||[]).map(v=>[tgOrdemChave(v.localizacao),v]));
+   for(const i of x.itens){const conf=mapaCfg.get(tgOrdemChave(i.nome));const cfgDaData=conf&&String(conf.atualizado_em||'').slice(0,10)<=x.dia;
+    if(Number(i.realizado)===0&&Number(i.previsto)===0&&!i.responsavel&&!i.registrado_em&&(x.sistema==='SEMI'&&Number(x.n)>1||cfgDaData&&Array.isArray(conf.percentuais)&&Number(conf.percentuais[x.n-1])===0))continue;
+    const a=r.data.find(v=>tgProdNome(v.localizacao)===tgProdNome(i.nome)),campo='trato_'+x.n;
    if(a&&a[campo]!=null){if(Number(a[campo])!==i.realizado)throw Error('TRATO DIVERGENTE: '+i.nome);continue;}
    if(a){
     // Atualizar somente o trato informado, sem reenviar os outros três valores.
@@ -7096,6 +7102,7 @@ async function tratosRender(opcoes={}){
    const pendentes=[];
    for(const a of ajustes.data||[]){
     if(a.sistema!=='CONFINAMENTO'||!a.localizacao||(a.trato_numero!=null&&Number(a.trato_numero)!==1))continue;
+     if(configuracoesOficiais.get(trNormNome(a.localizacao))?.[0]===0)continue;
     const anterior=salvos.find(r=>r.data===data&&r.sistema===a.sistema&&canon(r.local)===canon(a.localizacao));
     if(anterior&&anterior.v[0]!=='')continue;
     const local=anterior?.local||a.localizacao;
@@ -7164,7 +7171,7 @@ async function tratosRender(opcoes={}){
   const doisTratos=Array.isArray(pct)&&pct.filter(x=>Number(x)>0).length<=2;
   const indicesAtivos=pct.map((v,i)=>Number(v)>0?i:-1).filter(i=>i>=0);
   // Valor ZERO também é lançamento válido e não pode desaparecer da grade.
-  for(let i=0;i<4;i++)if(salvosIndices.includes(i)&&!indicesAtivos.includes(i)&&!(db.sistema==='SEMI'&&i>0&&Number(r.v?.[i])===0))indicesAtivos.push(i);
+  for(let i=0;i<4;i++)if(salvosIndices.includes(i)&&!indicesAtivos.includes(i)&&(data<trHojeISO()||Number(r.v?.[i])!==0)&&!(db.sistema==='SEMI'&&i>0&&Number(r.v?.[i])===0))indicesAtivos.push(i);
   indicesAtivos.sort((a,b)=>a-b);
   // Priorizar realizado do dia anterior; se indisponível, usar previsão registrada na leitura anterior, sem fabricar números.
   // Previsão indisponível não deve ser substituída por TOTAL realizado.
@@ -7718,6 +7725,7 @@ async function tratosSalvarDistribuicao(){
    if(input.disabled||input.value.trim()!=='')return;
    const previstoOriginal=Number(tr.querySelectorAll('td[data-prev]')[i]?.dataset.prev||0);
    const zeroPrimeiro= i===0 && tr.dataset.nota2Bloqueado==='1';
+   if(!(Number((tr.dataset.pct||'').split(',')[i])>0))return;
    if(atingiu||cargasFim[r.sistema]||zeroPrimeiro){input.value='0';r.v[i]='0';}
   });
  });
@@ -10941,6 +10949,13 @@ async function trPainelConsultarParciais(dia){
  const [p,n]=await Promise.all([supa.from('cocho_ajustes_previsao').select('id,motivo').eq('data_leitura',dia).eq('sistema','CONTROLE').like('motivo','PROGRESSO_CONF_V1:%').order('id',{ascending:false}),supa.from('cocho_ajustes_previsao').select('id,motivo').eq('data_leitura',dia).eq('sistema','CONTROLE').like('motivo','NOTA_DISTRIB_SEMI:%').order('id',{ascending:false})]);
  if(p.error)throw p.error;if(n.error)throw n.error;return {snap:p.data||[],notas:n.data||[]};
 }
+// Apenas zeros sem trato parametrizado são descartados da cópia visual, nunca do histórico.
+function trPainelZeroInexistente(sis,n,y,locais){
+ const f='trato_'+n,v=y[f];
+ if((v!=null&&Number(v)!==0)||y[f+'_tratador_nome'])return false;
+ const l=locais?.find(x=>tgOrdemChave(x.nome)===tgOrdemChave(y.localizacao));
+ return (sis==='SEMI'&&n>1)||(Array.isArray(l?.percentuais)&&l.percentuais[n-1]===0);
+}
 function trPainelUnificar(dia,sis,cargas,real,parciais,locais){
  const key=tgOrdemChave,valid=trPainelValido,snap=trPainelSnapshots(parciais.snap,dia,sis);
  const permitidos=locais?new Map(locais.map(l=>[key(l.nome),l.nome])):null;
@@ -10952,13 +10967,16 @@ function trPainelUnificar(dia,sis,cargas,real,parciais,locais){
   for(const f of new Set(x.feitos)){const d=x.det.get(f);let y=a.tratos_carregamento_ingredientes.find(i=>String(i.insumo_id)===f);if(!y){y={insumo_id:f,previsto_kg:null,carregado_kg:null};a.tratos_carregamento_ingredientes.push(y);}if(valid(y.carregado_kg))continue;y.__painelFeito=true;if(d){y.previsto_kg=y.previsto_kg??Number(d.previsto);y.carregado_kg=Number(d.peso);y.registrado_em=d.horario||null;y.tratador_nome=d.tratador||null;}}
  }
  const notas=new Map();if(sis==='SEMI')for(const row of [...(parciais.notas||[])].sort((a,b)=>Number(b.id||0)-Number(a.id||0))){try{const t=String(row.motivo||'');if(!t.startsWith('NOTA_DISTRIB_SEMI:'))continue;const v=JSON.parse(t.slice('NOTA_DISTRIB_SEMI:'.length));const k=key(v.local);if(!k||permitidos&&!permitidos.has(k)||Number(v.trato)!==1||!valid(v.peso)||!Number.isInteger(v.nota)||Math.abs(v.nota)>3||notas.has(k))continue;notas.set(k,v);addDist(1,k,{nome:v.local,peso:v.peso,horario:v.horario,tratador:v.tratador});}catch{}}
- return {cargas:c,real:[...r.values()],snap,notas};
+ for(const y of r.values())for(let n=1;n<=4;n++)if(trPainelZeroInexistente(sis,n,y,locais)){
+   const f='trato_'+n;delete y[f];delete y[f+'_registrado_em'];delete y['__painelFeito_'+n];delete y['__painelPrev_'+n];
+  }
+  return {cargas:c,real:[...r.values()],snap,notas};
 }
 function trPainelProgresso(locais,unificado,n){
  const {real,cargas,snap}=unificado,key=tgOrdemChave,valid=trPainelValido,f='trato_'+n;
  const permitted=new Set(locais.map(l=>key(l.nome)));
  const expected=new Set(locais.filter(l=>Number(l.divisao[n-1])>0||real.some(r=>key(r.localizacao)===key(l.nome)&&(valid(r[f])||r['__painelFeito_'+n]))).map(l=>key(l.nome)));
- const b=snap.get(n+'|currais');for(const k of b?.previstos||[])if(permitted.has(key(k)))expected.add(key(k));
+ const b=snap.get(n+'|currais');for(const k of b?.previstos||[])if(permitted.has(key(k))&&!trPainelZeroInexistente('CONFINAMENTO',n,{localizacao:k},locais))expected.add(key(k));
  if(!expected.size)return null;
  const done=new Set(real.filter(r=>expected.has(key(r.localizacao))&&(valid(r[f])||r['__painelFeito_'+n])).map(r=>key(r.localizacao)));
  const a=snap.get(n+'|ingredientes'),c=cargas.find(x=>String(x.carga)===String(n));const items=c?.tratos_carregamento_ingredientes||[];

@@ -5334,6 +5334,19 @@ async function tgHomRecuperarCarregamentosBanco(){
    localStorage.removeItem('homologacao_tratos_ficha_v1_'+dia+'_'+sistema+'_'+n);
    tgHomLog('CARGA_LOCAL_OBSOLETA_REMOVIDA',{dia,sistema,carregamento:n,motivo:'AUSENTE_NO_SUPABASE'});
   }
+  // O recibo identifica carga já confirmada. Se o ADMIN a retificar, o
+  // banco prevalece apenas para seus ingredientes (não para distribuições).
+  for(const carga of q.data||[]){
+   const n=Number(carga.carga),local=tgHomDadosNumero(n),lista=local.planoCongelado?.ingredientes;
+   if(!Number.isInteger(n)||n<1||n>4||!tgProdReciboConfere(tgProdReciboLer(dia,sistema,n),lista,local.registros))continue;
+   if(tgProdFilaLer().some(x=>x.dia===dia&&x.sistema===sistema&&Number(x.n)===n&&x.etapa==='ingredientes'))continue;
+   const novos=tgProdReciboBanco(lista.map(x=>({id:x[2]})),carga.tratos_carregamento_ingredientes,carga.carregado_kg);
+   if(!novos)throw Error('CARGA '+n+' RETIFICADA SEM TOTAL OFICIAL VÁLIDO');
+   if(novos.every((a,j)=>a.kg===Number(local.registros['I'+j])))continue;
+   novos.forEach((a,j)=>local.registros['I'+j]=a.kg);
+   tgHomSalvar(local,n);
+   localStorage.setItem(tgProdReciboKey(dia,sistema,n),JSON.stringify(novos));
+  }
   // Reconciliar distribuições já gravadas antes de oferecer qualquer trato novamente.
   // A leitura é conservadora: nunca sobrescreve registros locais nem grava no banco.
   const realizados=await supa.from('tratos_realizados').select('localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia).eq('sistema',sistema);
@@ -5400,6 +5413,8 @@ async function tgHomRecuperarCarregamentosBanco(){
    local.versaoDieta=tgHomFicha.versaoDieta;
    local.recuperadoDoBanco=true;
    tgHomSalvar(local,n);
+   const recibo=tgProdReciboBanco(esperados.map(x=>({id:x[2]})),itens,carga.carregado_kg);
+   if(recibo)localStorage.setItem(tgProdReciboKey(dia,sistema,n),JSON.stringify(recibo));
   }
   // Sincronização de segurança: reconhecer QUALQUER trato já concluído no banco,
   // inclusive o trato 2 registrado pelo administrativo ou por outro celular.
@@ -5525,6 +5540,19 @@ document.addEventListener('DOMContentLoaded',tgHomOfflineStatus);
 const TG_PROD_KEY='tg_tratos_pendentes_v2';let tgProdEmCurso=false;let tgProdUltimoErro='';
 function tgProdFilaLer(){try{return JSON.parse(localStorage.getItem(TG_PROD_KEY)||'[]')}catch(e){return []}}
 function tgProdFilaGravar(f){localStorage.setItem(TG_PROD_KEY,JSON.stringify(f));}
+// Recibo local: somente emitido após conferência integral no Supabase.
+function tgProdReciboKey(dia,sistema,n){return 'tg_carga_confirmada_v1_'+dia+'_'+sistema+'_'+n;}
+function tgProdReciboLer(dia,sistema,n){try{return JSON.parse(localStorage.getItem(tgProdReciboKey(dia,sistema,n))||'null');}catch(e){return null;}}
+function tgProdReciboConfere(recibo,lista,registros){
+ if(!Array.isArray(recibo)||!Array.isArray(lista)||!lista.length||recibo.length!==lista.length||new Set(recibo.map(x=>String(x.id))).size!==lista.length||new Set(lista.map(x=>String(x[2]))).size!==lista.length)return false;
+ return lista.every((x,j)=>x[2]!=null&&registros?.['I'+j]!=null&&Number.isFinite(Number(registros['I'+j]))&&recibo.some(a=>String(a.id)===String(x[2])&&Number(a.kg)===Number(registros['I'+j])));
+}
+function tgProdReciboBanco(itens,oficiais,total){
+ if(!Array.isArray(oficiais)||!Array.isArray(itens)||!itens.length||oficiais.length!==itens.length||new Set(itens.map(i=>String(i.id))).size!==itens.length||!Number.isFinite(Number(total))||total==null)return null;
+ if(oficiais.some(a=>a.carregado_kg==null||!Number.isFinite(Number(a.carregado_kg))||Number(a.carregado_kg)<0)||Math.abs(oficiais.reduce((t,a)=>t+Number(a.carregado_kg),0)-Number(total))>.01)return null;
+ const valores=itens.map(i=>oficiais.filter(a=>String(a.insumo_id)===String(i.id)));
+ return valores.every(a=>a.length===1)?valores.map(a=>({id:String(a[0].insumo_id),kg:Number(a[0].carregado_kg)})):null;
+}
 function tgProdFilaAdicionar(n,d){
  const plano=d.planoCongelado||tgHomFicha?.planos?.[n];if(!plano)return;
  const fila=tgProdFilaLer(),dia=tgHomDia(),sistema=tgSistema;
@@ -5532,6 +5560,7 @@ function tgProdFilaAdicionar(n,d){
   const chave=[dia,sistema,n,etapa].join('|'),tipo=etapa==='ingredientes'?'I':'C';
   if(fila.some(v=>v.chave===chave))continue;
   const lista=plano[etapa]||[];
+  if(etapa==='ingredientes'&&tgProdReciboConfere(tgProdReciboLer(dia,sistema,n),lista,d.registros))continue;
   if(lista.some((v,i)=>tgHomItemPendente(v,i,d,etapa)))continue;
   // Não transformar um curral dispensado em lançamento físico. Preservar
   // pesos reais positivos anteriormente confirmados, mesmo em ficha antiga.
@@ -5576,7 +5605,7 @@ async function tgProdEnviar(x){
  const somenteConferencia=fechado.data.length>0;
  // Regularização de 25/12: conferir a fila histórica após fechamento
  // administrativo, sem permitir INSERT ou UPDATE em sistema fechado.
- if(somenteConferencia&&!(x.dia==='2026-12-25'&&x.sistema==='CONFINAMENTO'&&['ingredientes','currais','sobra'].includes(x.etapa)))throw Error('SISTEMA FECHADO');
+ if(somenteConferencia&&!['ingredientes','currais','sobra'].includes(x.etapa))throw Error('SISTEMA FECHADO');
  if(x.etapa==='nota_semi'){
   const p=x.nota;
   const r=await supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',p.data_leitura).eq('sistema',p.sistema).eq('localizacao',p.localizacao);if(r.error)throw r.error;
@@ -5596,10 +5625,11 @@ async function tgProdEnviar(x){
   const conflito=await supa.from('tratos_carregamentos').select('carga').eq('data_trato',x.dia).eq('sistema',x.sistema);
   if(conflito.error)throw conflito.error;
   if((conflito.data||[]).some(v=>v.carga==='CONSOLIDADO'))throw Error('DIA COM CARGA CONSOLIDADA NO ADMINISTRATIVO. SINCRONIZAÇÃO BLOQUEADA PARA EVITAR DUPLICIDADE; NÃO REPITA O LANÇAMENTO.');
-  const r=await supa.from('tratos_carregamentos').select('id').eq('data_trato',x.dia).eq('sistema',x.sistema).eq('carga',String(x.n));if(r.error)throw r.error;
+  const r=await supa.from('tratos_carregamentos').select('id,carregado_kg').eq('data_trato',x.dia).eq('sistema',x.sistema).eq('carga',String(x.n));if(r.error)throw r.error;
   if(r.data.length>1)throw Error('CARGA DUPLICADA NO BANCO');let id=r.data[0]?.id;
   if(!id&&somenteConferencia)throw Error('CARGA AUSENTE NO BANCO — SISTEMA FECHADO');
-  if(!id){const w=await supa.from('tratos_carregamentos').insert({data_trato:x.dia,sistema:x.sistema,carga:String(x.n),dieta_versao_id:String(x.versao),previsto_kg:x.itens.reduce((t,i)=>t+i.previsto,0),carregado_kg:x.itens.reduce((t,i)=>t+i.realizado,0)}).select('id').single();if(w.error)throw w.error;id=w.data.id;}
+  let totalOficial=r.data[0]?.carregado_kg;
+  if(!id){const w=await supa.from('tratos_carregamentos').insert({data_trato:x.dia,sistema:x.sistema,carga:String(x.n),dieta_versao_id:String(x.versao),previsto_kg:x.itens.reduce((t,i)=>t+i.previsto,0),carregado_kg:x.itens.reduce((t,i)=>t+i.realizado,0)}).select('id,carregado_kg').single();if(w.error)throw w.error;id=w.data.id;totalOficial=w.data.carregado_kg;}
   const r2=await supa.from('tratos_carregamento_ingredientes').select('insumo_id,carregado_kg').eq('carregamento_id',id);if(r2.error)throw r2.error;
   // Retificação administrativa de 25/12: conciliar a cópia móvel anterior
   // exclusivamente com o lançamento oficial identificado e confirmado no banco.
@@ -5620,14 +5650,19 @@ async function tgProdEnviar(x){
      localStorage.setItem(chaveLocal,JSON.stringify(d));
     }
     // Só reconhecer a etapa já salva. A fila de currais continua intacta.
-    return;
+    const recibo=tgProdReciboBanco(x.itens,oficiais,totalOficial);
+    if(!recibo)throw Error('TOTAL OFICIAL DA RETIFICAÇÃO DIVERGENTE');
+    return recibo;
    }
   }
   for(const i of x.itens){const a=r2.data.find(v=>String(v.insumo_id)===String(i.id));if(a){if(Math.abs(Number(a.carregado_kg)-i.realizado)>.01)throw Error('INGREDIENTE DIVERGENTE: '+i.nome);continue;}
    if(somenteConferencia)throw Error('INGREDIENTE AUSENTE NO BANCO — SISTEMA FECHADO');
    const w=await supa.from('tratos_carregamento_ingredientes').insert({carregamento_id:id,insumo_id:String(i.id),previsto_kg:i.previsto,carregado_kg:i.realizado,tratador_id:i.responsavel?.id||null,tratador_nome:i.responsavel?.nome||null,registrado_em:i.registrado_em||new Date().toISOString()});if(w.error)throw w.error;}
   const check=await supa.from('tratos_carregamento_ingredientes').select('insumo_id,carregado_kg').eq('carregamento_id',id);if(check.error)throw check.error;
-  if(x.itens.some(i=>!check.data.some(v=>String(v.insumo_id)===String(i.id)&&Math.abs(Number(v.carregado_kg)-i.realizado)<.01)))throw Error('CONFERÊNCIA DE INGREDIENTES INCOMPLETA');return;
+  if(x.itens.some(i=>!check.data.some(v=>String(v.insumo_id)===String(i.id)&&Math.abs(Number(v.carregado_kg)-i.realizado)<.01)))throw Error('CONFERÊNCIA DE INGREDIENTES INCOMPLETA');
+  const recibo=tgProdReciboBanco(x.itens,check.data,totalOficial);
+  if(!recibo)throw Error('TOTAL OFICIAL OU INGREDIENTES DA CARGA DIVERGENTES');
+  return recibo;
  }
  if(x.etapa==='currais'){
   const r=await supa.from('tratos_realizados').select('*').eq('data_trato',x.dia).eq('sistema',x.sistema);if(r.error)throw r.error;
@@ -5666,7 +5701,8 @@ async function tgProdSincronizar(){
   while(tgProdFilaLer().length){
    const x=tgProdFilaLer()[0];
    try{
-    await tgProdEnviar(x);
+    const recibo=await tgProdEnviar(x);
+    if(x.etapa==='ingredientes'&&recibo)localStorage.setItem(tgProdReciboKey(x.dia,x.sistema,x.n),JSON.stringify(recibo));
     if(x.etapa==='currais'&&x.dia===tgHomDia()&&x.sistema===tgSistema)distribuicaoConfirmada=true;
     if(x.etapa==='nota_semi'&&x.origem){const d=JSON.parse(localStorage.getItem(x.origem)||'null');if(d?.notasSemi){for(const k of Object.keys(d.notasSemi))if(d.notasSemi[k].localizacao===x.chave)delete d.notasSemi[k];localStorage.setItem(x.origem,JSON.stringify(d));}}
     tgProdFilaGravar(tgProdFilaLer().filter(v=>v.chave!==x.chave));
@@ -5718,7 +5754,8 @@ async function tgHomConsultarSobraBanco(){
 function tgHomResumoSistema(){
  const cargas=tgSistema==='SEMI'?[1]:[1,2,3,4];let carregado=0,distribuido=0;
  for(const n of cargas){const d=tgHomDadosNumero(n);for(let i=0;i<tgHomLista(n,'ingredientes').length;i++)carregado+=Number(d.registros?.['I'+i]||0);for(let i=0;i<tgHomLista(n,'currais').length;i++)distribuido+=Number(d.registros?.['C'+i]||0);}
- return {carregado,distribuido,diferenca:carregado-distribuido};
+ const sobraEntrada=Number(tgHomFicha?.sobraRecebidaKg||0);
+ return {carregado,distribuido,sobraEntrada,diferenca:carregado+sobraEntrada-distribuido};
 }
 function tgHomSistemaDistribuido(){return !!tgHomFicha&&(tgSistema==='SEMI'?[1]:[1,2,3,4]).filter(n=>tgHomPlanoValido(n)).length>0&&(tgSistema==='SEMI'?[1]:[1,2,3,4]).filter(n=>tgHomPlanoValido(n)).every(n=>{const d=tgHomDadosNumero(n);return d.fase==='concluido'&&tgHomDistribuicaoCompleta(tgHomLista(n,'currais'),d);});}
 function tgHomFmt(v){return Math.round(Number(v)||0).toLocaleString('pt-BR',{maximumFractionDigits:0});}
@@ -5727,11 +5764,30 @@ function tgHomRenderSobra(){
  const r=tgHomResumoSistema(),salvo=tgHomSobraRegistro();
  if(tgHomSobraConsultas[tgHomDia()+'|'+tgSistema]===undefined)Promise.resolve().then(()=>tgHomConsultarSobraBanco());
  let h='<div style="margin-top:20px;padding:16px;border:1px solid #9ebdad;border-radius:12px;background:#f5faf7"><h3 style="margin:0 0 10px;color:#245c46">FECHAMENTO — SOBRA FINAL DO VAGÃO</h3><p>'+tgHomEsc(tgSistema)+' • '+tgHomDia().split('-').reverse().join('/')+'</p>'+
- '<p><strong>TOTAL CARREGADO: '+tgHomFmt(r.carregado)+' KG</strong></p><p><strong>TOTAL DISTRIBUÍDO: '+tgHomFmt(r.distribuido)+' KG</strong></p>'+
+ '<p><strong>TOTAL CARREGADO: '+tgHomFmt(r.carregado)+' KG</strong></p><p><strong>SOBRA RECEBIDA: '+tgHomFmt(r.sobraEntrada)+' KG</strong></p><p><strong>TOTAL DISTRIBUÍDO: '+tgHomFmt(r.distribuido)+' KG</strong></p>'+
  '<p><strong>'+(r.diferenca<0?'DIVERGÊNCIA (DISTRIBUÍDO A MAIOR): '+tgHomFmt(-r.diferenca):'DIFERENÇA CALCULADA: '+tgHomFmt(r.diferenca))+' KG</strong></p>';
  if(salvo){h+='<p style="color:#176b36;font-weight:800">SOBRA FINAL DO VAGÃO CONFIRMADA ✓</p><p>EXISTE SOBRA: '+(salvo.existe?'SIM':'NÃO')+'</p><p>PESO FÍSICO CONFIRMADO: '+tgHomFmt(salvo.quantidade_kg)+' KG</p><p style="font-size:12px">REGISTRO BLOQUEADO PARA O TRATADOR.</p>';}
  else{h+='<label style="display:block;font-weight:700;margin:14px 0 7px">EXISTE SOBRA FÍSICA AO FINAL DO DIA NO VAGÃO?</label><div style="display:flex;gap:18px;margin-bottom:12px"><label><input type="radio" name="tgHomExisteSobra" value="sim" onchange="tgHomAlternarSobra()"> SIM</label><label><input type="radio" name="tgHomExisteSobra" value="nao" onchange="tgHomAlternarSobra()"> NÃO</label></div><div id="tgHomPesoSobraBox" style="display:none"><label for="tgHomPesoSobra">PESO REAL DA SOBRA (KG)</label><input id="tgHomPesoSobra" type="number" inputmode="decimal" min="0" step="1" placeholder="INFORME O PESO" style="width:100%;padding:14px;font-size:22px;border:1px solid #bacac2;border-radius:9px;margin:9px 0"></div><p id="tgHomSobraErro" style="color:#a12525;font-weight:700"></p><button type="button" style="width:100%;background:#315d4b;color:white" onclick="tgHomConfirmarSobra()">CONFIRMAR SOBRA FINAL DO VAGÃO</button>';}
  return h+'</div>';
+}
+async function tgProdConferirDistribuicaoFechamento(dia,sistema){
+ const pendente=tgProdFilaLer().some(x=>x.dia===dia&&x.sistema===sistema&&['ingredientes','currais'].includes(x.etapa));
+ if(pendente)throw Error('EXISTEM LANÇAMENTOS PENDENTES. SINCRONIZE ANTES DO FECHAMENTO; NÃO REPITA OS PESOS.');
+ const q=await supa.from('tratos_realizados').select('localizacao,trato_1,trato_2,trato_3,trato_4').eq('data_trato',dia).eq('sistema',sistema);
+ if(q.error)throw q.error;
+ if(dia!==tgHomDia()||sistema!==tgSistema)throw Error('O SISTEMA OU A DATA MUDOU. CONFIRA NOVAMENTE.');
+ const numeros=(sistema==='SEMI'?[1]:[1,2,3,4]).filter(n=>tgHomPlanoValido(n));
+ if(!numeros.length)throw Error('SEM FICHA VÁLIDA');
+ for(const n of numeros){
+  const dados=tgHomDadosNumero(n),lista=tgHomLista(n,'currais'),campo='trato_'+n;
+  for(let j=0;j<lista.length;j++){
+   const [nome,prev]=lista[j],v=dados.registros?.['C'+j];
+   if(!(Number(prev)>0)&&!(Number(v)>0))continue;
+   if(v==null||!Number.isFinite(Number(v)))throw Error('DISTRIBUIÇÃO LOCAL INCOMPLETA: '+nome);
+   const achados=(q.data||[]).filter(a=>tgProdNome(a.localizacao)===tgProdNome(nome)&&a[campo]!=null);
+   if(achados.length!==1||Math.abs(Number(achados[0][campo])-Number(v))>.001)throw Error('DISTRIBUIÇÃO NÃO CONFIRMADA NO BANCO: '+nome+' / TRATO '+n);
+  }
+ }
 }
 function tgHomAlternarSobra(){const sim=document.querySelector('input[name="tgHomExisteSobra"]:checked')?.value==='sim';const box=document.getElementById('tgHomPesoSobraBox');if(box)box.style.display=sim?'':'none';}
 async function tgHomConfirmarSobra(){
@@ -5749,6 +5805,7 @@ async function tgHomConfirmarSobra(){
   const finais=(existente.data||[]).filter(x=>String(x.observacao||'').startsWith('FECHAMENTO_MOVEL_DIA:'));
   if(finais.length){if(finais.length!==1||Math.abs(Number(finais[0].quantidade_kg)-peso)>.001)throw Error('FECHAMENTO FINAL DIFERENTE NO BANCO');}
   else{
+   await tgProdConferirDistribuicaoFechamento(dia,sistema);
    // Registrar o fechamento separadamente da sobra recebida do dia anterior.
    const w=await supa.from('tratos_ajustes_df').insert({data_informada:dia,data_referencia:dia,sistema,tipo:'SOBRA_VAGAO',quantidade_kg:peso,desconto_selecionado:false,observacao:'FECHAMENTO_MOVEL_DIA: '+dia+' — SOBRA FINAL APÓS DISTRIBUIÇÕES'});
    if(w.error)throw w.error;
@@ -5756,6 +5813,9 @@ async function tgHomConfirmarSobra(){
   const confirmacao=await supa.from('tratos_ajustes_df').select('quantidade_kg,observacao').eq('data_referencia',dia).eq('sistema',sistema).eq('tipo','SOBRA_VAGAO');
   if(confirmacao.error)throw confirmacao.error;
   if(!confirmacao.data?.some(v=>String(v.observacao||'').startsWith('FECHAMENTO_MOVEL_DIA:')&&Math.abs(Number(v.quantidade_kg)-peso)<.001))throw Error('BANCO NÃO CONFIRMOU O FECHAMENTO');
+  const fechado=await supa.from('tratos_fechamentos').select('sistema').eq('data_trato',dia).eq('sistema',sistema);
+  if(fechado.error)throw fechado.error;
+  if(fechado.data?.length!==1)throw Error('SOBRA GRAVADA, MAS FECHAMENTO NÃO CONFIRMADO NO BANCO. NÃO REPITA.');
   const resumo=tgHomResumoSistema();
   localStorage.setItem(tgHomSobraKey(),JSON.stringify({tipo:'SOBRA_FINAL_VAGAO',data_referencia:dia,sistema,existe:peso>0,quantidade_kg:peso,total_carregado_kg:resumo.carregado,total_distribuido_kg:resumo.distribuido,diferenca_calculada_kg:resumo.diferenca,origem:'SUPABASE_FECHAMENTO_CONFIRMADO'}));
   tgHomLog('SOBRA_FINAL_VAGAO_CONFIRMADA',{existe:escolha==='sim',peso_kg:peso,confirmado_supabase:true});

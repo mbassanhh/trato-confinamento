@@ -5572,7 +5572,11 @@ async function tgProdEnviar(x){
  if(perfilLogado!=='TRATADOR'||typeof supa==='undefined')throw Error('LOGIN DO TRATADOR NECESSÁRIO');
  if(x.dia>tgHomDia())throw Error('DATA FUTURA');
  const fechado=await supa.from('tratos_fechamentos').select('sistema').eq('data_trato',x.dia).eq('sistema',x.sistema);
- if(fechado.error)throw fechado.error;if(fechado.data.length)throw Error('SISTEMA FECHADO');
+ if(fechado.error)throw fechado.error;
+ const somenteConferencia=fechado.data.length>0;
+ // Regularização de 25/12: conferir a fila histórica após fechamento
+ // administrativo, sem permitir INSERT ou UPDATE em sistema fechado.
+ if(somenteConferencia&&!(x.dia==='2026-12-25'&&x.sistema==='CONFINAMENTO'&&['ingredientes','currais','sobra'].includes(x.etapa)))throw Error('SISTEMA FECHADO');
  if(x.etapa==='nota_semi'){
   const p=x.nota;
   const r=await supa.from('cocho_ajustes_previsao').select('motivo').eq('data_leitura',p.data_leitura).eq('sistema',p.sistema).eq('localizacao',p.localizacao);if(r.error)throw r.error;
@@ -5582,6 +5586,7 @@ async function tgProdEnviar(x){
  if(x.etapa==='sobra'){
   const r=await supa.from('tratos_ajustes_df').select('quantidade_kg').eq('data_referencia',x.dia).eq('sistema',x.sistema).eq('tipo','SOBRA_VAGAO');if(r.error)throw r.error;
   if(r.data.length){if(r.data.some(v=>Number(v.quantidade_kg)===x.peso))return;throw Error('SOBRA DIFERENTE NO BANCO');}
+  if(somenteConferencia)throw Error('SOBRA NÃO CONFIRMADA NO BANCO — SISTEMA FECHADO');
   const w=await supa.from('tratos_ajustes_df').insert({data_informada:x.dia,data_referencia:x.dia,sistema:x.sistema,tipo:'SOBRA_VAGAO',quantidade_kg:x.peso,observacao:'TRATADOR MÓVEL'});if(w.error)throw w.error;return;
  }
  if(!x.itens?.length||x.itens.some(i=>!Number.isFinite(i.realizado)||i.realizado<0))throw Error('PESOS INVÁLIDOS');
@@ -5593,6 +5598,7 @@ async function tgProdEnviar(x){
   if((conflito.data||[]).some(v=>v.carga==='CONSOLIDADO'))throw Error('DIA COM CARGA CONSOLIDADA NO ADMINISTRATIVO. SINCRONIZAÇÃO BLOQUEADA PARA EVITAR DUPLICIDADE; NÃO REPITA O LANÇAMENTO.');
   const r=await supa.from('tratos_carregamentos').select('id').eq('data_trato',x.dia).eq('sistema',x.sistema).eq('carga',String(x.n));if(r.error)throw r.error;
   if(r.data.length>1)throw Error('CARGA DUPLICADA NO BANCO');let id=r.data[0]?.id;
+  if(!id&&somenteConferencia)throw Error('CARGA AUSENTE NO BANCO — SISTEMA FECHADO');
   if(!id){const w=await supa.from('tratos_carregamentos').insert({data_trato:x.dia,sistema:x.sistema,carga:String(x.n),dieta_versao_id:String(x.versao),previsto_kg:x.itens.reduce((t,i)=>t+i.previsto,0),carregado_kg:x.itens.reduce((t,i)=>t+i.realizado,0)}).select('id').single();if(w.error)throw w.error;id=w.data.id;}
   const r2=await supa.from('tratos_carregamento_ingredientes').select('insumo_id,carregado_kg').eq('carregamento_id',id);if(r2.error)throw r2.error;
   // Retificação administrativa de 25/12: conciliar a cópia móvel anterior
@@ -5618,6 +5624,7 @@ async function tgProdEnviar(x){
    }
   }
   for(const i of x.itens){const a=r2.data.find(v=>String(v.insumo_id)===String(i.id));if(a){if(Math.abs(Number(a.carregado_kg)-i.realizado)>.01)throw Error('INGREDIENTE DIVERGENTE: '+i.nome);continue;}
+   if(somenteConferencia)throw Error('INGREDIENTE AUSENTE NO BANCO — SISTEMA FECHADO');
    const w=await supa.from('tratos_carregamento_ingredientes').insert({carregamento_id:id,insumo_id:String(i.id),previsto_kg:i.previsto,carregado_kg:i.realizado,tratador_id:i.responsavel?.id||null,tratador_nome:i.responsavel?.nome||null,registrado_em:i.registrado_em||new Date().toISOString()});if(w.error)throw w.error;}
   const check=await supa.from('tratos_carregamento_ingredientes').select('insumo_id,carregado_kg').eq('carregamento_id',id);if(check.error)throw check.error;
   if(x.itens.some(i=>!check.data.some(v=>String(v.insumo_id)===String(i.id)&&Math.abs(Number(v.carregado_kg)-i.realizado)<.01)))throw Error('CONFERÊNCIA DE INGREDIENTES INCOMPLETA');return;
@@ -5632,6 +5639,7 @@ async function tgProdEnviar(x){
     if(Number(i.realizado)===0&&Number(i.previsto)===0&&!i.responsavel&&!i.registrado_em&&(x.sistema==='SEMI'&&Number(x.n)>1||cfgDaData&&Array.isArray(conf.percentuais)&&Number(conf.percentuais[x.n-1])===0))continue;
     const a=r.data.find(v=>tgProdNome(v.localizacao)===tgProdNome(i.nome)),campo='trato_'+x.n;
    if(a&&a[campo]!=null){if(Number(a[campo])!==i.realizado)throw Error('TRATO DIVERGENTE: '+i.nome);continue;}
+   if(somenteConferencia)throw Error('DISTRIBUIÇÃO AUSENTE NO BANCO — SISTEMA FECHADO: '+i.nome);
    if(a){
     // Atualizar somente o trato informado, sem reenviar os outros três valores.
     // A versão lida impede sobrescrever mudanças simultâneas do administrativo.

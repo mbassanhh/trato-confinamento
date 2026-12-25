@@ -5595,6 +5595,28 @@ async function tgProdEnviar(x){
   if(r.data.length>1)throw Error('CARGA DUPLICADA NO BANCO');let id=r.data[0]?.id;
   if(!id){const w=await supa.from('tratos_carregamentos').insert({data_trato:x.dia,sistema:x.sistema,carga:String(x.n),dieta_versao_id:String(x.versao),previsto_kg:x.itens.reduce((t,i)=>t+i.previsto,0),carregado_kg:x.itens.reduce((t,i)=>t+i.realizado,0)}).select('id').single();if(w.error)throw w.error;id=w.data.id;}
   const r2=await supa.from('tratos_carregamento_ingredientes').select('insumo_id,carregado_kg').eq('carregamento_id',id);if(r2.error)throw r2.error;
+  // Retificação administrativa de 25/12: conciliar a cópia móvel anterior
+  // exclusivamente com o lançamento oficial identificado e confirmado no banco.
+  if(x.dia==='2026-12-25'&&x.sistema==='CONFINAMENTO'&&Number(x.n)===3&&id==='6983e44e-535a-4161-bd18-933950c3fe18'){
+   const oficiais=r2.data||[], polpa=x.itens.filter(i=>String(i.id)==='4');
+   const valida=polpa.length===1&&Number(polpa[0].realizado)===1114&&oficiais.length===8&&x.itens.length===8&&new Set(x.itens.map(i=>String(i.id))).size===8&&x.itens.every(i=>{
+    const a=oficiais.filter(v=>String(v.insumo_id)===String(i.id));
+    return a.length===1&&Number(a[0].carregado_kg)===(String(i.id)==='4'?350:Number(i.realizado));
+   })&&oficiais.reduce((t,v)=>t+Number(v.carregado_kg),0)===3311;
+   if(valida){
+    const chaveLocal='homologacao_tratos_ficha_v1_'+x.dia+'_'+x.sistema+'_'+x.n;
+    const d=JSON.parse(localStorage.getItem(chaveLocal)||'null');
+    if(d){
+     const lista=d.planoCongelado?.ingredientes||(x.dia===tgHomDia()&&x.sistema===tgSistema?tgHomFicha?.planos?.[x.n]?.ingredientes:null);
+     const indices=(lista||[]).map((v,j)=>String(v[2])==='4'?j:-1).filter(j=>j>=0);
+     if(indices.length!==1||![1114,350].includes(Number(d.registros?.['I'+indices[0]])))throw Error('POLPA RETIFICADA: CONFERIR CÓPIA LOCAL SEM REPETIR DISTRIBUIÇÃO');
+     d.registros['I'+indices[0]]=350;
+     localStorage.setItem(chaveLocal,JSON.stringify(d));
+    }
+    // Só reconhecer a etapa já salva. A fila de currais continua intacta.
+    return;
+   }
+  }
   for(const i of x.itens){const a=r2.data.find(v=>String(v.insumo_id)===String(i.id));if(a){if(Math.abs(Number(a.carregado_kg)-i.realizado)>.01)throw Error('INGREDIENTE DIVERGENTE: '+i.nome);continue;}
    const w=await supa.from('tratos_carregamento_ingredientes').insert({carregamento_id:id,insumo_id:String(i.id),previsto_kg:i.previsto,carregado_kg:i.realizado,tratador_id:i.responsavel?.id||null,tratador_nome:i.responsavel?.nome||null,registrado_em:i.registrado_em||new Date().toISOString()});if(w.error)throw w.error;}
   const check=await supa.from('tratos_carregamento_ingredientes').select('insumo_id,carregado_kg').eq('carregamento_id',id);if(check.error)throw check.error;

@@ -2974,6 +2974,7 @@ function pesagemAtualAnimais(){const e=$('l_entrada').value,s=$('l_saida').value
 function renderAnimaisInline(){const el=$('animaisInline');if(!el)return;el.innerHTML=tabelaAnimais(pesagemAtualAnimais(),true)}
 let ordemPesagens='DESC';
 let pesagensLiberadasAbate=new Set();
+let finPesagensComAbate=new Set(); // Somente registros efetivos da tabela abates, não fichas de pesagem de venda direta.
 function alternarOrdemPesagens(v){ordemPesagens=v;renderPesagens()}
 function renderPesagens(){const el=$('pesagensTable');if(!el)return;let gs=[...gruposAbate()];if(ordemPesagens==='ASC')gs.reverse();if(!gs.length){el.innerHTML='<div class="empty">Nenhuma pesagem cadastrada.</div>';return}let h='<div style="display:flex;justify-content:flex-end;margin-bottom:10px"><label style="font-size:12px;font-weight:800">ORDENAR&nbsp;<select onchange="alternarOrdemPesagens(this.value)" style="padding:7px 10px;border:1px solid #d1d5db;border-radius:7px"><option value="DESC" '+(ordemPesagens==='DESC'?'selected':'')+'>MAIS RECENTE PRIMEIRO</option><option value="ASC" '+(ordemPesagens==='ASC'?'selected':'')+'>MAIS ANTIGA PRIMEIRO</option></select></label></div><div class="table-wrap"><table style="min-width:850px"><thead><tr><th>Data saída</th><th>Data entrada</th><th>Destino</th><th>Origem</th><th>Animais</th><th>Peso médio saída</th></tr></thead><tbody>';gs.forEach(g=>{const a=g.base,ls=g.indices.map(i=>animais[i]),pm=ls.reduce((s,x)=>s+(Number(x.ps)||0),0)/ls.length;h+=`<tr><td>${dataBR(a.saida)}</td><td>${dataBR(a.entrada)}</td><td>${a.destino||'—'}</td><td>${origemGrupo(g)}</td><td>${g.indices.length}</td><td>${pm.toFixed(2)} kg / ${((pm/2)/15).toFixed(2)} @</td></tr>`});el.innerHTML=h+'</tbody></table></div>'}
 function renderMediasInline(){let el=$('mediasInline');if(!el)return;const lista=pesagemAtualAnimais();if(!lista.length){el.innerHTML='<div class="empty">Nenhum animal lançado nesta pesagem.</div>';return}const avg=(k,a=lista)=>{let v=a.map(x=>Number(x[k])).filter(Number.isFinite);return v.length?v.reduce((s,n)=>s+n,0)/v.length:0};const cards=a=>`<div class="kpis"><div class="kpi"><span>ANIMAIS</span><strong>${a.length}</strong></div><div class="kpi"><span>PESO MÉDIO ENTRADA</span><strong>${avg('pe',a).toFixed(1)} kg / ${((avg('pe',a)/2)/15).toFixed(2)} @</strong></div><div class="kpi"><span>PESO MÉDIO SAÍDA</span><strong>${avg('ps',a).toFixed(1)} kg / ${((avg('ps',a)/2)/15).toFixed(2)} @</strong></div><div class="kpi"><span>GMD MÉDIO</span><strong>${avg('gmd',a).toFixed(3)}</strong></div><div class="kpi"><span>DIAS MÉDIOS</span><strong>${avg('dias',a).toFixed(1)}</strong></div><div class="kpi"><span>DIÁRIA MÉDIA</span><strong>${money(avg('diaria',a))}</strong></div><div class="kpi"><span>PREÇO COMPRA MÉDIO</span><strong>${money(avg('compra',a))}</strong></div><div class="kpi"><span>CUSTO MÉDIO ANIMAL</span><strong>${money(avg('custoAnimal',a))}</strong></div></div>`;let h='<h3>MÉDIA GERAL DA PESAGEM ATUAL</h3>'+cards(lista);let g={};lista.forEach(x=>{let o=(x.origem||'SEM ORIGEM').toUpperCase();(g[o]??=[]).push(x)});Object.entries(g).forEach(([o,a])=>h+=`<div style="margin-top:18px"><h3>ORIGEM: ${o}</h3>${cards(a)}</div>`);el.innerHTML=h}
@@ -3465,6 +3466,13 @@ function finCorrigirCusto(x){
 }
 let finMortesFechadas=new Map();
 let finRegistrosConfirmados=new Map();
+function finLiquidoVenda(x){
+ const tipo=String(x.tipoEvento||x.tipo_evento||'').trim().toUpperCase();
+ const destino=String(x.destino||'').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+ const id=String(x.pesagemId||x._pesagem_id||'');
+ const ehAbate=destino!=='LEILAO'&&(tipo==='ABATE'||(id!==''&&finPesagensComAbate.has(id)));
+ return numFin(x.valorVenda)*(ehAbate?(1-0.00199998):1);
+}
 async function atualizarFinanceiro(){
  try{
   // Atualiza todas as saídas diretamente do banco, não apenas vendas de leilão.
@@ -3483,6 +3491,15 @@ async function atualizarFinanceiro(){
   if(vendaConfirmada.error)throw vendaConfirmada.error;
   const porId=new Map(registros.map(r=>[r.id,r]));
   for(const r of vendaConfirmada.data||[])porId.set(r.id,r);
+  // Abates históricos podem estar classificados como VENDA: confirmar pela tabela oficial, nunca pela mera pesagem.
+  const idsAbate=new Set();
+  for(let off=0;;off+=500){
+   const consulta=await supa.from('abates').select('pesagem_id').order('id',{ascending:true}).range(off,off+499);
+   if(consulta.error)throw consulta.error;
+   for(const b of consulta.data||[])if(b.pesagem_id)idsAbate.add(String(b.pesagem_id));
+   if((consulta.data||[]).length<500)break;
+  }
+  finPesagensComAbate=idsAbate;
   // Mortes: usar fechamento financeiro gravado, sem recalcular a diária após o óbito.
   const mortesFechadas=await supa.from('mortes').select('animal_id,brinco,data_morte,custo_total').order('data_morte',{ascending:false}).range(0,999);
   if(mortesFechadas.error)throw mortesFechadas.error;
@@ -3536,7 +3553,7 @@ function atualizarPizzaResultadoTresMeses(){
    const vendas=saidas.filter(x=>Number(x.valorVenda)>0&&Number.isFinite(Number(x.valorVenda)));
    const mortes=base.filter(x=>String(x.status||'').trim().toUpperCase()==='MORTE'&&noMes(x));
    const ehLeilao=x=>String(x.destino||'').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')==='LEILAO';
-   const liquido=soma(vendas,x=>numFin(x.valorVenda)*((ehLeilao(x)||!(x.pesagemId||x._pesagem_id))?1:(1-0.00199998)));
+   const liquido=soma(vendas,finLiquidoVenda);
    const compra=soma(saidas,x=>x.compra),diarias=soma(saidas,x=>x.custoAtual),acumulados=soma(saidas,x=>x.custoAcumulado);
    const mort=soma(mortes,x=>finMortesFechadas.get(String(x._dbid||'')+'|'+String(x.saida||''))??Math.max(numFin(x.custoAnimal),numFin(x.compra)+numFin(x.custoAtual)+numFin(x.custoAcumulado)));
    mes.resultado=liquido-compra-diarias-acumulados-mort;
@@ -3569,8 +3586,8 @@ function renderFinanceiro(){
  const todasVendas=baseFinanceira.filter(x=>ehVendaFinanceira(x)&&noPeriodo(x));const vendas=todasVendas.filter(x=>Number(x.valorVenda)>0&&Number.isFinite(Number(x.valorVenda)));const pendentes=todasVendas.filter(x=>Boolean(x.pesagemId||x._pesagem_id)&&!(Number(x.valorVenda)>0));const mortes=baseFinanceira.filter(x=>String(x.status||'').trim().toUpperCase()==='MORTE'&&noPeriodo(x));
  const soma=(ls,fn)=>ls.reduce((s,x)=>s+(Number(fn(x))||0),0);
  console.info('FINANCEIRO CONFERÊNCIA', {totalSaidas:todasVendas.length,vendasComReceita:vendas.map(x=>({brinco:x.brinco,valor:x.valorVenda})),pendentesAbate:pendentes.length,diarias:soma(todasVendas,x=>x.custoAtual)});
- const bruto=soma(vendas,x=>x.valorVenda);const ehLeilao=x=>String(x.destino||'').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')==='LEILAO';const vendasLeilao=vendas.filter(ehLeilao);const receitaLeilao=soma(vendasLeilao,x=>x.valorVenda);const liquidoVenda=x=>numFin(x.valorVenda)*((ehLeilao(x)||!(x.pesagemId||x._pesagem_id))?1:(1-0.00199998));
- /* Comercialização sem pesagem de abate e leilão: sem FUNRURAL. Abates: desconto aplicável.
+ const bruto=soma(vendas,x=>x.valorVenda);const ehLeilao=x=>String(x.destino||'').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')==='LEILAO';const vendasLeilao=vendas.filter(ehLeilao);const receitaLeilao=soma(vendasLeilao,x=>x.valorVenda);const liquidoVenda=finLiquidoVenda;
+ /* Somente ABATE tem FUNRURAL; venda direta e leilão não têm desconto, mesmo com pesagem registrada.
     Líquido financeiro é calculado por animal a partir da venda.
     Não usa a_receber do registro de abate porque registros históricos podem guardar total do lote. */
  const liquido=soma(vendas,liquidoVenda);
@@ -4637,6 +4654,7 @@ async function carregarSupabase(){
  const qb=await supa.from('abates').select('*').order('data_abate',{ascending:false});
  if(qb.error) throw qb.error;
  pesagensLiberadasAbate=new Set((qb.data||[]).map(b=>String(b.pesagem_id||'')).filter(Boolean));
+ finPesagensComAbate=new Set(pesagensLiberadasAbate);
  (qp.data||[]).forEach(p=>{
    const o=String(p.observacoes||'').trim().toUpperCase();
    if(o.startsWith('PESAGEM DE SAÍDA') || o.startsWith('PESAGEM DE ABATE') || o.startsWith('ABATE PENDENTE'))

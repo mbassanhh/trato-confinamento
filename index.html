@@ -5098,7 +5098,7 @@ async function tgHomCarregarFicha(){
    const canonSG=n=>norm(n).replace(/^BAIXO CASINHA$/,'ABAIXO CASINHA').replace(/^SAO GUILHERME (ALTO|CIMA)$/,'SAO GUILHERME ACIMA');
    for(const item of sg.data||[]){
     const chave=canonSG(item.localizacao),peso=Number(item.total_previsto);
-    if(!['SAO GUILHERME ACIMA','SAO GUILHERME BAIXO','PASTO A1 LD CONF','BELEI MANGUEIRA'].includes(chave)||!(peso>0)||!(Number(item.quantidade_bois)>0)||(chave==='PASTO A1 LD CONF'&&dia>='2026-12-01'))continue;
+    if(!['SAO GUILHERME ACIMA','SAO GUILHERME BAIXO','PASTO A1 LD CONF','BELEI MANGUEIRA','MANGA'].includes(chave)||!(peso>0)||!(Number(item.quantidade_bois)>0)||(chave==='PASTO A1 LD CONF'&&dia>='2026-12-01'))continue;
     if(locais.some(l=>canonSG(l.nome)===chave))continue;
     const pct=cfgSG.pctCurral(chave);
     const divisao=trDividir(peso,pct);
@@ -5230,7 +5230,7 @@ function trOrdenarIngredientes(lista){
 // Ordem operacional solicitada para a distribuição; chaves canônicas evitam duplicações visuais.
 const TG_ORDEM_DISTRIBUICAO=['BAIA A1','BAIA A2','BAIA A3','BAIA A4','BAIA A5','PASTO A1','PASTO A2','PASTO B2','PASTO B1','BAIA B5','BAIA B4','BAIA B3','BAIA B2','BAIA B1','PASTO A1 LD CONF','VINHACA','CASINHA CARLINHOS','BARRACAO','SEDE PIQUETE','PIQUETEAMENTO BAIXO','PIQUETEAMENTO ASFALTO','MOMBACA'];
 function tgOrdemChave(nome){return String(nome||'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().replace(/^([AB][1-5])$/,'BAIA $1').replace(/^SAO GUILERME /,'SAO GUILHERME ').replace(/^SAO GUILHERME (CIMA|ALTO)$/,'SAO GUILHERME ACIMA').replace(/^SAO GUILHERME (DE )?BAIXO$/,'SAO GUILHERME BAIXO').replace(/^AROREIRA /,'AROEIRA ').replace(/^SAO GUILHERME ALTO$/,'SAO GUILHERME ACIMA').replace(/^BAIXO CASINHA$/,'ABAIXO CASINHA').replace(/^AROEIRA CIMA$/,'AROEIRA ALTO').replace(/^SEDE$/,'SEDE PIQUETE').replace(/^PQT\.?\s+BAIXO$|^PIQ\.?\s+BAIXO$/,'PIQUETEAMENTO BAIXO').replace(/^PQT\.?\s+ASFALTO$|^PIQ\.?\s+ASFALTO$/,'PIQUETEAMENTO ASFALTO');}
-const TG_ORDEM_DISTRIBUICAO_SEMI=['PASTO A1 LD CONF','BELEI BAIXO','BELEI ALTO','BELEI MANGUEIRA','CASINHA','DIRCE','ABAIXO CASINHA','AROEIRA ALTO','SAO GUILHERME ACIMA','SAO GUILHERME BAIXO','AROEIRA MANGUEIRA'];
+const TG_ORDEM_DISTRIBUICAO_SEMI=['PASTO A1 LD CONF','BELEI BAIXO','BELEI ALTO','BELEI MANGUEIRA','CASINHA','DIRCE','ABAIXO CASINHA','AROEIRA ALTO','MANGA','SAO GUILHERME ACIMA','SAO GUILHERME BAIXO','AROEIRA MANGUEIRA'];
 function tgOrdenarCurrais(lista){const m=new Map();for(const x of lista||[]){const k=tgOrdemChave(x[0]);if(!m.has(k))m.set(k,[x[0],Number(x[1])||0]);else m.get(k)[1]+=Number(x[1])||0;}return [...m.values()].filter(x=>tgOrdemChave(x[0])==='PASTO A1 LD CONF'? (tgHomDia()>='2026-12-01'?tgSistema==='CONFINAMENTO':tgSistema==='SEMI') : (tgSistema!=='SEMI'||TG_ORDEM_DISTRIBUICAO_SEMI.includes(tgOrdemChave(x[0])))).sort((a,b)=>{const ordem=tgSistema==='SEMI'?TG_ORDEM_DISTRIBUICAO_SEMI:TG_ORDEM_DISTRIBUICAO;const ia=ordem.indexOf(tgOrdemChave(a[0])),ib=ordem.indexOf(tgOrdemChave(b[0]));return (ia<0?999:ia)-(ib<0?999:ib)||String(a[0]).localeCompare(String(b[0]),'pt-BR');});}
 // Redistribuição local por curral: preservar os lançamentos confirmados e
 // repartir apenas o saldo do dia entre os tratos ainda não realizados.
@@ -6763,7 +6763,7 @@ async function trAbrirConfiguracaoTratos(){
  const key='cfg_tratos_por_curral_v1';
  let cfg={};try{cfg=JSON.parse(localStorage.getItem(key)||'{}')}catch(e){}
  const conf=['BAIA A1','BAIA A2','BAIA A3','BAIA A4','BAIA A5','BAIA B1','BAIA B2','BAIA B3','BAIA B4','BAIA B5','BARRACÃO','CASINHA CARLINHOS','MOMBAÇA','PASTO A1','PASTO A1 LD CONF','PASTO A2','PASTO B1','PASTO B2','PIQUETEAMENTO ASFALTO','PIQUETEAMENTO BAIXO','SEDE PIQUETE','VINHAÇA'];
- const semi=['ABAIXO CASINHA','AÇUDE','AROEIRA ALTO','AROEIRA MANGUEIRA','BELEI ALTO','BELEI MANGUEIRA','BELEI BAIXO','CASINHA','DIRCE','BELA VISTA','BELA VISTA AÇUDE','SÃO GUILHERME ACIMA','SÃO GUILHERME BAIXO'];
+ const semi=['ABAIXO CASINHA','AÇUDE','AROEIRA ALTO','MANGA','AROEIRA MANGUEIRA','BELEI ALTO','BELEI MANGUEIRA','BELEI BAIXO','CASINHA','DIRCE','BELA VISTA','BELA VISTA AÇUDE','SÃO GUILHERME ACIMA','SÃO GUILHERME BAIXO'];
  const grade=document.getElementById('tr_grade_body');
  const extras=[...Array.from(grade?.querySelectorAll('tr')||[]).map(tr=>tr.cells?.[0]?.textContent?.trim()).filter(Boolean)];
  const nomes=[...new Set([...conf,...semi,...extras])];
@@ -7005,8 +7005,9 @@ async function tratosRender(opcoes={}){
   salvos=(r.data||[]).map(x=>({data:x.data_trato,local:x.localizacao,sistema:x.sistema,v:[x.trato_1,x.trato_2,x.trato_3,x.trato_4].map(v=>v==null?'':String(v))}));
  }catch(e){erro=(erro?erro+' | ':'')+'ERRO AO LER REALIZADOS DO SUPABASE: '+String(e.message||e)}
  // Classificação operacional validada para o módulo de TRATOS (não modifica cadastros no banco).
- const trSemiOficial=['PASTO A1 LD CONF','BELEI BAIXO','BELEI ALTO','BELEI MANGUEIRA','CASINHA','DIRCE','ABAIXO CASINHA','AROEIRA ALTO','SAO GUILHERME ACIMA','SAO GUILHERME BAIXO','AROEIRA MANGUEIRA'];
+ const trSemiOficial=['PASTO A1 LD CONF','BELEI BAIXO','BELEI ALTO','BELEI MANGUEIRA','CASINHA','DIRCE','ABAIXO CASINHA','AROEIRA ALTO','MANGA','SAO GUILHERME ACIMA','SAO GUILHERME BAIXO','AROEIRA MANGUEIRA'];
  const trConfOficial=['BAIA A1','BAIA A2','BAIA A3','BAIA A4','BAIA A5','BAIA B1','BAIA B2','BAIA B3','BAIA B4','BAIA B5','CASINHA CARLINHOS','VINHACA','SEDE PIQUETE','SEDE','BARRACAO','PASTO A1','PASTO A2','PASTO B1','PASTO B2','MOMBACA','PIQUETEAMENTO ASFALTO','PIQUETEAMENTO BAIXO'];
+ if(data<'2026-12-28')trSemiOficial.splice(trSemiOficial.indexOf('MANGA'),1);
  if(data>='2026-12-01'){trSemiOficial.splice(trSemiOficial.indexOf('PASTO A1 LD CONF'),1);trConfOficial.push('PASTO A1 LD CONF');}
  const trChaveLocal=n=>String(n||'').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').replace(/^BAIXO CASINHA$/,'ABAIXO CASINHA').replace(/^SAO GUILHERME (ALTO|CIMA)$/,'SAO GUILHERME ACIMA').replace(/^PIQ\.?\s*ASFALTO$/,'PIQUETEAMENTO ASFALTO').replace(/^PIQ\.?\s*BAIXO$/,'PIQUETEAMENTO BAIXO');
  const trSistemaOficial=n=>trSemiOficial.includes(trChaveLocal(n))?'SEMI':trConfOficial.includes(trChaveLocal(n))?'CONFINAMENTO':null;

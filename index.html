@@ -3877,20 +3877,27 @@ async function atualizarPendenciasAbateDashboard(){
  try{
   const hoje=new Date(),inicio=hoje.getFullYear()+'-'+String(hoje.getMonth()+1).padStart(2,'0')+'-01';
   const fim=new Date(hoje.getFullYear(),hoje.getMonth()+1,1).toISOString().slice(0,10);
-  const p=await supa.from('pesagens').select('id,data_saida').gte('data_saida',inicio).lt('data_saida',fim).limit(10000);
+  const p=await supa.from('pesagens').select('id,data_saida,destino,observacoes').gte('data_saida',inicio).lt('data_saida',fim).limit(10000);
   if(p.error)throw p.error;
-  const pesagens=p.data||[],ids=pesagens.map(x=>x.id),completos=new Set();
+  const pesagens=p.data||[],ids=pesagens.map(x=>x.id),completos=new Set(),comRegistroAbate=new Set();
+  const porPesagem=new Map(pesagens.map(x=>[String(x.id),x]));
+  const normaliza=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
+  const ehAbate=(animal,pesagem)=>{
+   const id=String(animal.pesagem_id),obs=normaliza(pesagem?.observacoes),destino=normaliza(pesagem?.destino),destinoAnimal=normaliza(animal.destino);
+   if([destino,destinoAnimal,normaliza(animal.localizacao)].some(v=>v.includes('LEILAO'))||/^VENDA DIRETA\b/.test(obs))return false;
+   return comRegistroAbate.has(id)||normaliza(animal.tipo_evento)==='ABATE'||/^FRIGORIFICO\b/.test(destino)||/^FRIGORIFICO\b/.test(destinoAnimal)||/^(PESAGEM DE SAIDA|PESAGEM DE ABATE|ABATE PENDENTE)\b/.test(obs);
+  };
   for(let k=0;k<ids.length;k+=100){
    const a=await supa.from('abates').select('pesagem_id,carcaca_arrobas,carcaca_kg,valor_arroba').in('pesagem_id',ids.slice(k,k+100));
    if(a.error)throw a.error;
-   for(const x of a.data||[])if((Number(x.carcaca_arrobas)>0||Number(x.carcaca_kg)>0)&&Number(x.valor_arroba)>0)completos.add(String(x.pesagem_id));
+   for(const x of a.data||[]){comRegistroAbate.add(String(x.pesagem_id));if((Number(x.carcaca_arrobas)>0||Number(x.carcaca_kg)>0)&&Number(x.valor_arroba)>0)completos.add(String(x.pesagem_id));}
   }
   const idsPendentes=pesagens.filter(x=>!completos.has(String(x.id))).map(x=>x.id);
   const pendentes=[];
   for(let k=0;k<idsPendentes.length;k+=100){
-   const v=await supa.from('animais').select('id,localizacao,data_saida,pesagem_id').eq('status','VENDA').in('pesagem_id',idsPendentes.slice(k,k+100)).limit(10000);
+   const v=await supa.from('animais').select('id,localizacao,data_saida,pesagem_id,tipo_evento,destino').eq('status','VENDA').in('pesagem_id',idsPendentes.slice(k,k+100)).limit(10000);
    if(v.error)throw v.error;
-   pendentes.push(...(v.data||[]).filter(x=>!String(x.localizacao||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().includes('LEILAO')));
+   pendentes.push(...(v.data||[]).filter(x=>ehAbate(x,porPesagem.get(String(x.pesagem_id)))));
   }
   const grupos=new Map();for(const x of pendentes){const key=String(x.data_saida).slice(0,10)+'|'+String(x.localizacao||'SEM LOCALIDADE').trim();grupos.set(key,(grupos.get(key)||0)+1);}
   qtd.textContent=String(pendentes.length);

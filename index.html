@@ -3118,6 +3118,23 @@ function dadosGraficos(){return gruposAbate().map(g=>{const a=g.base,ls=g.indice
 function renderGraficos(){const d=dadosGraficos(),html=graficoBarras(d,'gmd','GMD médio por pesagem','Últimas pesagens cadastradas.',v=>v.toFixed(3))+graficoBarras(d,'pesoSaida','Peso médio de saída','Peso médio em kg por pesagem.',v=>v.toFixed(0)+' kg');if($('dashGraficos'))$('dashGraficos').innerHTML=html}
 $('ab_grupo')?.addEventListener('change',mostrarResumoAbate);
 
+// Data inicial comprovada pelo histórico individual de baias do confinamento.
+function inicioConfinamentoConsulta(animal,movimentos){
+  const baia=nome=>/^BAIA\s+[AB][1-5]$/.test(String(nome||'').trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' '));
+  const datas=[];
+  const dataValida=d=>typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d+'T00:00:00Z'));
+  const incluir=d=>{if(dataValida(d))datas.push(d);};
+  const fim=animal.data_saida||new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const historico=(movimentos||[]).filter(m=>dataValida(m.data_movimentacao)&&m.data_movimentacao<=fim).sort((a,b)=>a.data_movimentacao.localeCompare(b.data_movimentacao));
+  let entradaBaia=null;
+  for(const m of historico){
+    if(baia(m.origem)&&dataValida(m.data_entrada_origem)&&m.data_entrada_origem<=m.data_movimentacao){incluir(entradaBaia&&m.data_entrada_origem<entradaBaia?entradaBaia:m.data_entrada_origem);}
+    if(baia(m.destino)&&!baia(m.origem)){entradaBaia=m.data_movimentacao;incluir(entradaBaia);}
+    else if(baia(m.origem)&&!baia(m.destino)){entradaBaia=null;}
+  }
+  if(baia(animal.localizacao||animal.origem)&&dataValida(animal.data_entrada)){incluir(entradaBaia&&animal.data_entrada<entradaBaia?entradaBaia:animal.data_entrada);}
+  return datas.filter(d=>d<=fim).sort()[0]||null;
+}
 async function consultarAnimal(){
   const q=String($('consultaBrinco')?.value||'').trim().toUpperCase();
   const box=$('fichaAnimal');if(!box)return;
@@ -3126,7 +3143,7 @@ async function consultarAnimal(){
   try{
     if(!supa)throw new Error('SEM CONEXÃO COM O BANCO.');
     const resp=await supa.from('animais')
-      .select('brinco,localizacao,origem,data_entrada,peso_entrada,custo_acumulado,preco_compra,status,data_saida')
+      .select('id,brinco,localizacao,origem,data_entrada,peso_entrada,custo_acumulado,preco_compra,status,data_saida')
       .ilike('brinco',q).limit(50);
     if(resp.error)throw resp.error;
     const lista=resp.data||[];
@@ -3142,12 +3159,17 @@ async function consultarAnimal(){
     const fimCiclo=String(x.status||'').toUpperCase()==='ATIVO'?hojeCiclo:x.data_saida;
     const diasCiclo=x.data_entrada&&fimCiclo?(Date.parse(fimCiclo+'T00:00:00Z')-Date.parse(x.data_entrada+'T00:00:00Z'))/86400000:NaN;
     const qtdCiclo=Number.isInteger(diasCiclo)&&diasCiclo>=0?String(diasCiclo):'—';
+    let inicioConf='—';
+    const historico=await supa.from('movimentacoes_animais').select('origem,destino,data_entrada_origem,data_movimentacao').eq('animal_id',x.id).order('data_movimentacao',{ascending:true});
+    if(historico.error){inicioConf='INDISPONÍVEL';console.warn('Histórico de confinamento indisponível',historico.error);}
+    else{const inicio=inicioConfinamentoConsulta(x,historico.data||[]);if(inicio)inicioConf=dataBR(inicio);}
     box.innerHTML='<div class="notice" style="border-left:4px solid #315d4b;padding:14px 18px">'+
       '<b>CONFIRA O ANIMAL</b><div style="margin-top:14px;line-height:1.8">'+
       'BRINCO/SB: <b>'+esc(x.brinco||q)+'</b> &nbsp; | &nbsp; '+
       'LOCALIDADE: <b>'+esc(x.localizacao||x.origem)+'</b> &nbsp; | &nbsp; '+
       'DATA ENTRADA: <b>'+esc(x.data_entrada?dataBR(x.data_entrada):'—')+'</b> &nbsp; | &nbsp; '+
       'QTD DE DIAS: <b>'+esc(qtdCiclo)+'</b> &nbsp; | &nbsp; '+
+      'INÍCIO DO CONFINAMENTO: <b>'+esc(inicioConf)+'</b> &nbsp; | &nbsp; '+
       'PESO ENTRADA: <b>'+esc(peso)+'</b> &nbsp; | &nbsp; '+
       'ACUMULADO: <b>'+esc(dinheiro(x.custo_acumulado))+'</b> &nbsp; | &nbsp; '+
       'COMPRA: <b>'+esc(dinheiro(x.preco_compra))+'</b></div></div>';

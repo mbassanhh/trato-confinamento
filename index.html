@@ -2951,7 +2951,7 @@ async function clvDiariaOficial(local,fim){
 }
 async function clvRender(){const token=++clvVersao,lista=[...clvSelecao.values()],el=$('clv_resultado');if(!lista.length){el.innerHTML='<div class="empty">Selecione os animais.</div>';return;}el.innerHTML='<div class="empty">Apurando diárias oficiais...</div>';try{await Promise.all([...new Set(lista.map(a=>a.localizacao))].map(async l=>{if(!clvMedias.has(l)){clvMedias.set(l,Promise.resolve().then(()=>clvDiariaOficial(l,clvDia)).catch(e=>{console.error(e);return null;}));} }));const medias=new Map(await Promise.all([...new Set(lista.map(a=>a.localizacao))].map(async l=>[l,await clvMedias.get(l)])));if(token!==clvVersao)return;const rows=lista.map(a=>{const p=clvNum(a.preco_compra),f=clvNum(a.frete),c=clvNum(a.comissao),ac=clvNum(a.custo_acumulado),d=clvNum(medias.get(a.localizacao)),dias=a.data_entrada&&a.data_entrada<=clvDia?diasEntre(a.data_entrada,clvDia):null;const atual=dias===0?0:(dias!=null&&d!=null&&d>0?d*dias:null);const final=[p,f,c,atual].some(v=>v==null)?null:p+f+c+(ac??0)+atual;return {...a,p,f,c,ac:ac??0,atual,dias,final};});const completos=rows.filter(a=>a.final!==null),pesos=rows.map(a=>clvNum(a.peso_entrada)).filter(v=>v>0),total=completos.reduce((s,a)=>s+a.final,0),todos=completos.length===rows.length;el.innerHTML='<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr))">'+[['TOTAL DE ANIMAIS',rows.length],['CUSTO TOTAL DO LOTE',todos?clvMoeda(total):'PENDENTE'],['CUSTO MÉDIO POR ANIMAL',todos?clvMoeda(total/rows.length):'PENDENTE'],['PESO MÉDIO DE ENTRADA',pesos.length?(pesos.reduce((s,v)=>s+v,0)/pesos.length).toLocaleString('pt-BR',{maximumFractionDigits:2})+' kg ('+pesos.length+'/'+rows.length+')':'—']].map(([k,v])=>`<div class="kpi"><span>${k}</span><strong>${v}</strong></div>`).join('')+'</div><p>Data: '+clvEsc(clvDia.split('-').reverse().join('/'))+' | Custos completos: '+completos.length+'/'+rows.length+'. Acumulado ausente = zero, conforme fechamento de venda.</p><div class="table-wrap"><table style="min-width:100%;font-size:10px"><thead><tr>'+['BRINCO','LOCALIDADE','ORIGEM','DATA ENTRADA','PESO ENTRADA','COMPRA','FRETE','COMISSÃO','ACUMULADO','CUSTO ATUAL','DIAS','CUSTO FINAL',''].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(a=>'<tr>'+[a.brinco,a.localizacao,a.origem_compra,a.data_entrada?.split('-').reverse().join('/'),Number(a.peso_entrada)>0?a.peso_entrada:'—',clvMoeda(a.p),clvMoeda(a.f),clvMoeda(a.c),clvMoeda(a.ac),clvMoeda(a.atual),a.dias,clvMoeda(a.final)].map(v=>'<td>'+clvEsc(v)+'</td>').join('')+`<td class="no-print"><button class="btn" data-clv-id="${clvEsc(a.id)}" onclick="clvRemover(this.dataset.clvId)">×</button></td></tr>`).join('')+'</tbody></table></div><p>Custo final = compra + frete + comissão + acumulado + custo atual do ciclo até a data selecionada.</p>';}catch(e){if(token===clvVersao)el.textContent='Erro ao montar lote: '+e.message;}}
 
-function showPage(id,btn){const anterior=document.querySelector('.page.active')?.id;document.querySelectorAll('.page').forEach(x=>x.classList.remove('active'));$(id).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.remove('active'));btn.classList.add('active');if(id==='lote'&&anterior!=='lote')limparNovaPesagem();if(id==='cocho')carregarModuloCocho();if(id==='relatorios')relLeilaoCarregar();renderAll();if(id==='dashboard'&&typeof window.carregarGraficoFinanceiroOficial==='function')window.carregarGraficoFinanceiroOficial();else if(id==='financeiro'&&typeof atualizarFinanceiro==='function')atualizarFinanceiro()}
+function showPage(id,btn){const anterior=document.querySelector('.page.active')?.id;document.querySelectorAll('.page').forEach(x=>x.classList.remove('active'));$(id).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.remove('active'));btn.classList.add('active');if(id==='lote'&&anterior!=='lote')limparNovaPesagem();if(id==='cocho')carregarModuloCocho();if(id==='relatorios')relLeilaoCarregar();renderAll();if(id==='abate'&&anterior!=='abate')atualizarPesagensAbate();if(id==='dashboard'&&typeof window.carregarGraficoFinanceiroOficial==='function')window.carregarGraficoFinanceiroOficial();else if(id==='financeiro'&&typeof atualizarFinanceiro==='function')atualizarFinanceiro()}
 function pad(n){return String(n).padStart(2,'0')}
 function dias(){let e=$('l_entrada').value,s=$('l_saida').value;if(!e||!s)return '';let a=new Date(e+'T00:00:00'),b=new Date(s+'T00:00:00');return Math.max(0,Math.round((b-a)/86400000))}
 function calc(){let d=dias();$('a_dias').value=d===''?'':d;let pe=parseFloat($('a_pe').value),ps=parseFloat($('a_ps').value),g=(isFinite(pe)&&isFinite(ps)&&d>0)?(ps-pe)/d:'';$('a_gmd').value=g===''?'':g.toFixed(3);let diaria=parseFloat($('l_diaria').value)||0,atual=d===''?'':diaria*d,compra=parseFloat($('l_compra').value)||0,acum=parseFloat($('a_acum').value);if(!isFinite(acum))acum=parseFloat($('l_acum').value)||0;custo=atual===''?'':compra+atual+acum;$('a_atual').value=atual===''?'':atual.toFixed(2);$('a_acum').value=acum===''?'':acum.toFixed(2);$('a_custo').value=custo===''?'':custo.toFixed(2)}
@@ -2992,7 +2992,7 @@ function gruposAbate(){
  animais.forEach((x,i)=>{
    /* ABATE: somente pesagens destinadas ao abate.
       Movimentação e comercialização ficam fora deste combo. */
-   if(!x._pesagem_id || !(pesagensLiberadasAbate.has(String(x._pesagem_id)) || (x.status==='VENDA' && x.tipoEvento==='ABATE' && String(x.destino||'').toUpperCase().includes('FRIGORÍFICO')))) return;
+   if(!x._pesagem_id || !(pesagensLiberadasAbate.has(String(x._pesagem_id)) || (x.status==='VENDA' && x.tipoEvento==='ABATE'))) return;
    if(!x.saida || !Number.isFinite(Number(x.ps)) || Number(x.ps)<=0) return;
    const k=grupoKey(x);
    if(!m[k])m[k]={key:k,base:x,indices:[]};
@@ -4667,7 +4667,13 @@ function dbToAnimal(r){
   valorVenda:r.valor_venda===null?NaN:nval(r.valor_venda),resultado:r.resultado===null?NaN:nval(r.resultado)
  };
 }
-async function carregarSupabase(){
+let atualizacaoPesagensAbateEmCurso=null;
+function atualizarPesagensAbate(){
+ if(atualizacaoPesagensAbateEmCurso)return atualizacaoPesagensAbateEmCurso;
+ atualizacaoPesagensAbateEmCurso=carregarSupabase({preservarPesagem:true}).catch(e=>{console.warn('Falha ao atualizar pesagens de abate',e);toast('NÃO FOI POSSÍVEL ATUALIZAR AS PESAGENS. TENTE NOVAMENTE.');}).finally(()=>{atualizacaoPesagensAbateEmCurso=null;});
+ return atualizacaoPesagensAbateEmCurso;
+}
+async function carregarSupabase({preservarPesagem=false}={}){
  /* A tabela já passa de 1.000 registros. O Supabase limita uma consulta simples,
     então carregamos TODA a base em páginas. Isso evita sumir pesagens/animais antigos. */
  let todasLinhas=[],inicio=0,tamanho=1000;
@@ -4734,7 +4740,7 @@ async function carregarSupabase(){
    }
  }
  localStorage.setItem('pesagem_saida_etapa1_v2',JSON.stringify(animais));
- limparNovaPesagem();renderAll();calc();
+ if(!preservarPesagem)limparNovaPesagem();renderAll();if(!preservarPesagem)calc();
 }
 async function pesagemIdPara(x){
  const existente=animais.find(a=>grupoKey(a)===grupoKey(x) && a._pesagem_id);

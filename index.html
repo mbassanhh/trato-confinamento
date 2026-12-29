@@ -10067,7 +10067,7 @@ async function movimentosAbatePorAnimal(ids,limite){
  const mapa=new Map(),unicos=[...new Set(ids.filter(Boolean))];
  for(let k=0;k<unicos.length;k+=100){
   for(let ini=0;;ini+=500){
-   const mv=await supa.from('movimentacoes_animais').select('id,animal_id,destino,data_movimentacao,data_entrada_origem,dias_origem,peso_entrada_origem').in('animal_id',unicos.slice(k,k+100)).lte('data_movimentacao',limite).order('id').range(ini,ini+499);
+   const mv=await supa.from('movimentacoes_animais').select('id,animal_id,destino,data_movimentacao,data_entrada_origem,dias_origem,peso_entrada_origem,observacao').in('animal_id',unicos.slice(k,k+100)).lte('data_movimentacao',limite).order('id').range(ini,ini+499);
    if(mv.error)throw mv.error;
    for(const v of mv.data||[]){const id=String(v.animal_id);if(!mapa.has(id))mapa.set(id,[]);mapa.get(id).push(v);}
    if((mv.data||[]).length<500)break;
@@ -10137,20 +10137,46 @@ window.visaoAbateCarregar=async function(){
    historico.push(...(h.data||[]).filter(x=>!ehLeilao(x.destino,x.tipo_evento,x.localizacao)));if((h.data||[]).length<500)break;
   }
  }
- // A média histórica da baia usa exatamente a mesma regra dos animais desta saída.
+ // Limita o histórico ao mesmo ciclo físico da localidade dos animais da saída.
+ // Ciclo documentado (localidade vazia ou transferência integral) tem prioridade.
+ // Para históricos legados, usa a data documentada de início/entrada na localidade,
+ // sem misturar vendas de datas/ciclos incompatíveis ou estimar datas ausentes.
  const historicoMov=await movimentosAbatePorAnimal(historico.map(x=>x.id),dia);
- historico=historico.map(x=>prepararPeriodoAbate(x,historicoMov.get(String(x.id))||[],x.data_saida));
+ const ciclosRes=await supa.from('nutri_ciclos_localidades').select('localizacao,inicio').lte('inicio',dia).order('inicio').limit(10000);
+ if(ciclosRes.error)throw ciclosRes.error;
+ const normLocal=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,' ');
+ const ciclosLocal=new Map();
+ const addCiclo=(local,data)=>{if(!local||!data)return;const k=normLocal(local);if(!ciclosLocal.has(k))ciclosLocal.set(k,new Set());ciclosLocal.get(k).add(String(data).slice(0,10));};
+ for(const c of ciclosRes.data||[])addCiclo(c.localizacao,c.inicio);
+ for(const ms of historicoMov.values())for(const m of ms){
+  if(/TRANSFER[EÊ]NCIA INTEGRAL DE LOCALIDADE/i.test(String(m.observacao||'')))addCiclo(m.destino,m.data_movimentacao);
+ }
+ const chaveCicloLocal=(x,movs=[])=>{
+  const local=normLocal(x.localizacao),fim=String(x.data_saida||dia).slice(0,10);
+  const entrada=x.data_entrada&&String(x.data_entrada).slice(0,10)<=fim?String(x.data_entrada).slice(0,10):null;
+  const entradas=movs.filter(m=>normLocal(m.destino)===local&&m.data_movimentacao&&String(m.data_movimentacao).slice(0,10)<=fim&&!/COMPENSA[CÇ][AÃ]O|RETIFICA[CÇ][AÃ]O|REAPROVEITAMENTO/i.test(String(m.observacao||''))).map(m=>String(m.data_movimentacao).slice(0,10));
+  const inicioLocal=[entrada,...entradas].filter(Boolean).sort().at(-1)||null;
+  // Uma nova ocupação no próprio dia da venda não pode reclassificar os
+  // animais que saíram antes da movimentação (ex.: venda pela manhã + troca de baia).
+  const inicioCiclo=[...(ciclosLocal.get(local)||[])].filter(d=>d<fim||(d===fim&&inicioLocal===fim)).sort().at(-1);
+  return inicioCiclo?local+'|CICLO|'+inicioCiclo:inicioLocal?local+'|ENTRADA|'+inicioLocal:null;
+ };
+ historico=historico.map(x=>{const m=historicoMov.get(String(x.id))||[];return {...prepararPeriodoAbate(x,m,x.data_saida),_cicloLocalAbate:chaveCicloLocal(x,m)};});
  const parcialPorLocal=new Map();
  for(const local of locais){
-  // Média aritmética dos GMDs individuais dos vendidos, ponderada por cabeça.
-  const vendasLocal=historico.filter(x=>String(x.localizacao||'').trim().toUpperCase()===local.toUpperCase());
+  const atuais=animais.filter(x=>normLocal(x.localizacao)===normLocal(local));
+  const idsAtuais=new Set(atuais.map(x=>String(x.id)));
+  const chaves=new Set(atuais.map(x=>chaveCicloLocal(x,movPorAnimal.get(String(x.id))||[])).filter(Boolean));
+  // Cada animal válido tem peso 1. Se a saída inclui mais de um ciclo
+  // da mesma localidade, unifica apenas esses ciclos, sem duplicar indivíduos.
+  const vendasLocal=historico.filter(x=>normLocal(x.localizacao)===normLocal(local)&&(idsAtuais.has(String(x.id))||(x._cicloLocalAbate&&chaves.has(x._cicloLocalAbate))));
   parcialPorLocal.set(local,{media:mediaGmd(vendasLocal),validos:gmdsValidos(vendasLocal).length,total:vendasLocal.length});
  }
 
  const grupos=new Map(),categoriasPorLocal=new Map();
  const categoriaVisao=x=>{const raw=String(x.categoria_animal||x.categoria||'').trim().toUpperCase();return raw==='VACA'||raw==='VACAS'?'VACAS':raw==='NOVILHA'||raw==='NOVILHAS'?'NOVILHAS':'';};
  for(const x of animais){const p=pMap.get(x.pesagem_id||'SEM_PESAGEM'),local=String(x.localizacao||'SEM LOCALIDADE').trim().toUpperCase(),cat=categoriaVisao(x);const key=JSON.stringify([local,cat]);if(!grupos.has(key))grupos.set(key,{p,local,cat,rows:[]});grupos.get(key).rows.push(x);if(!categoriasPorLocal.has(local))categoriasPorLocal.set(local,new Set());categoriasPorLocal.get(local).add(cat);}
- // O GMD FINAL BAIA continua sendo histórico da localidade: não duplicar seu peso no total quando há categorias distintas.
+ // GMD FINAL BAIA ponderado pelos vendidos do mesmo ciclo/localidade; não duplicar ao separar categorias.
  const historicoTotalizado=new Set();
  const dataBR=dia.split('-').reverse().join('/');
  const destino=[...new Set(pesagens.map(x=>x.destino).filter(Boolean))].map(esc).join(' / ');

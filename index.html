@@ -3137,11 +3137,17 @@ async function consultarAnimal(){
     const esc=v=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const dinheiro=v=>v===null||v===undefined||v===''?'—':Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
     const peso=x.peso_entrada===null||x.peso_entrada===undefined||x.peso_entrada===''?'—':Number(x.peso_entrada).toLocaleString('pt-BR',{minimumFractionDigits:1,maximumFractionDigits:1})+' KG';
+    // Dias do ciclo individual: data de entrada até hoje (ativo) ou data da saída.
+    const hojeCiclo=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    const fimCiclo=String(x.status||'').toUpperCase()==='ATIVO'?hojeCiclo:x.data_saida;
+    const diasCiclo=x.data_entrada&&fimCiclo?(Date.parse(fimCiclo+'T00:00:00Z')-Date.parse(x.data_entrada+'T00:00:00Z'))/86400000:NaN;
+    const qtdCiclo=Number.isInteger(diasCiclo)&&diasCiclo>=0?String(diasCiclo):'—';
     box.innerHTML='<div class="notice" style="border-left:4px solid #315d4b;padding:14px 18px">'+
       '<b>CONFIRA O ANIMAL</b><div style="margin-top:14px;line-height:1.8">'+
       'BRINCO/SB: <b>'+esc(x.brinco||q)+'</b> &nbsp; | &nbsp; '+
       'LOCALIDADE: <b>'+esc(x.localizacao||x.origem)+'</b> &nbsp; | &nbsp; '+
       'DATA ENTRADA: <b>'+esc(x.data_entrada?dataBR(x.data_entrada):'—')+'</b> &nbsp; | &nbsp; '+
+      'QTD DE DIAS: <b>'+esc(qtdCiclo)+'</b> &nbsp; | &nbsp; '+
       'PESO ENTRADA: <b>'+esc(peso)+'</b> &nbsp; | &nbsp; '+
       'ACUMULADO: <b>'+esc(dinheiro(x.custo_acumulado))+'</b> &nbsp; | &nbsp; '+
       'COMPRA: <b>'+esc(dinheiro(x.preco_compra))+'</b></div></div>';

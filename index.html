@@ -10078,7 +10078,7 @@ async function movimentosAbatePorAnimal(ids,limite){
  const mapa=new Map(),unicos=[...new Set(ids.filter(Boolean))];
  for(let k=0;k<unicos.length;k+=100){
   for(let ini=0;;ini+=500){
-   const mv=await supa.from('movimentacoes_animais').select('id,animal_id,destino,data_movimentacao,data_entrada_origem,dias_origem,peso_entrada_origem,observacao').in('animal_id',unicos.slice(k,k+100)).lte('data_movimentacao',limite).order('id').range(ini,ini+499);
+   const mv=await supa.from('movimentacoes_animais').select('id,animal_id,origem,destino,data_movimentacao,data_entrada_origem,dias_origem,peso_entrada_origem,observacao').in('animal_id',unicos.slice(k,k+100)).lte('data_movimentacao',limite).order('id').range(ini,ini+499);
    if(mv.error)throw mv.error;
    for(const v of mv.data||[]){const id=String(v.animal_id);if(!mapa.has(id))mapa.set(id,[]);mapa.get(id).push(v);}
    if((mv.data||[]).length<500)break;
@@ -10137,53 +10137,68 @@ window.visaoAbateCarregar=async function(){
  for(const x of animais){const pid=x.pesagem_id||'SEM_PESAGEM';if(!pesagens.some(y=>y.id===pid))pesagens.push({id:pid,data_saida:dia,destino:'',observacoes:''});}
  const abMap=new Map();for(const ab of abates){if(!abMap.has(ab.pesagem_id))abMap.set(ab.pesagem_id,ab);}
  const pMap=new Map(pesagens.map(x=>[x.id,x]));
- // Mesmo critério de média ponderada por animal da visão PARCIAL POR BAIA.
- // Busca vendas anteriores e a saída atual, da mesma localidade e até a data selecionada.
+ // GMD FINAL BAIA: continuidade documentada do ciclo, inclusive transferências integrais.
+ const normLocal=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,' ');
+ const diaISO=v=>String(v||'').slice(0,10);
+ const integralContinuo=m=>/TRANSFERENCIA INTEGRAL DE LOCALIDADE/.test(normLocal(m.observacao))&&/SEM ENCERRAR NEM REINICIAR CICLO/.test(normLocal(m.observacao));
+ // Cada trajetória retrocede somente por transferências integrais explicitamente sem reinício.
+ // A data do início individual tem de estar preservada; nenhum ciclo anterior é presumido.
+ const trajetoriaAnterior=(x,movs=[])=>{
+  const etapas=[],entrada=diaISO(x.data_entrada);let local=normLocal(x.localizacao),limite=diaISO(x.data_saida||dia);
+  if(!entrada)return etapas;
+  const usados=new Set();
+  while(local&&limite){
+   const ult=movs.filter(m=>normLocal(m.destino)===local&&diaISO(m.data_movimentacao)<=limite&&!usados.has(m.id)&&!/COMPENSACAO|RETIFICACAO|REAPROVEITAMENTO/.test(normLocal(m.observacao))).sort((a,b)=>diaISO(b.data_movimentacao).localeCompare(diaISO(a.data_movimentacao)))[0];
+   if(!ult||!integralContinuo(ult)||diaISO(ult.data_entrada_origem)!==entrada||!ult.origem)break;
+   usados.add(ult.id);
+   const corte=diaISO(ult.data_movimentacao),origem=normLocal(ult.origem);
+   if(origem===local||!corte)break;
+   etapas.push({local:origem,limite:corte,entrada,origemReal:ult.origem,movs:movs.filter(m=>diaISO(m.data_movimentacao)<corte)});
+   local=origem;limite=corte;
+  }
+  return etapas;
+ };
  const locais=[...new Set(animais.map(x=>String(x.localizacao||'').trim()).filter(Boolean))];
+ const trajetorias=new Map(animais.map(x=>[String(x.id),trajetoriaAnterior(x,movPorAnimal.get(String(x.id))||[])]));
+ const locaisHistorico=[...new Set([...locais,...[...trajetorias.values()].flatMap(ms=>ms.map(m=>String(m.origemReal).trim()))])];
  let historico=[];
- if(locais.length){
-  for(let ini=0;ini<10000;ini+=500){
-   const h=await supa.from('animais').select('id,localizacao,data_entrada,data_chegada,peso_chegada,data_saida,dias_acumulados_confinamento,observacao,peso_entrada,peso_saida,qtd_dias,gmd,status,destino,tipo_evento').eq('status','VENDA').in('localizacao',locais).lte('data_saida',dia).order('id').range(ini,ini+499);
+ if(locaisHistorico.length){
+  for(let ini=0;;ini+=500){
+   const h=await supa.from('animais').select('id,localizacao,data_entrada,data_chegada,peso_chegada,data_saida,dias_acumulados_confinamento,observacao,peso_entrada,peso_saida,qtd_dias,gmd,status,destino,tipo_evento').eq('status','VENDA').in('localizacao',locaisHistorico).lte('data_saida',dia).order('id').range(ini,ini+499);
    if(h.error)throw h.error;
    historico.push(...(h.data||[]).filter(x=>!ehLeilao(x.destino,x.tipo_evento,x.localizacao)));if((h.data||[]).length<500)break;
   }
  }
- // Limita o histórico ao mesmo ciclo físico da localidade dos animais da saída.
- // Ciclo documentado (localidade vazia ou transferência integral) tem prioridade.
- // Para históricos legados, usa a data documentada de início/entrada na localidade,
- // sem misturar vendas de datas/ciclos incompatíveis ou estimar datas ausentes.
  const historicoMov=await movimentosAbatePorAnimal(historico.map(x=>x.id),dia);
  const ciclosRes=await supa.from('nutri_ciclos_localidades').select('localizacao,inicio').lte('inicio',dia).order('inicio').limit(10000);
  if(ciclosRes.error)throw ciclosRes.error;
- const normLocal=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase().replace(/\s+/g,' ');
  const ciclosLocal=new Map();
- const addCiclo=(local,data)=>{if(!local||!data)return;const k=normLocal(local);if(!ciclosLocal.has(k))ciclosLocal.set(k,new Set());ciclosLocal.get(k).add(String(data).slice(0,10));};
+ const addCiclo=(local,data)=>{if(!local||!data)return;const k=normLocal(local);if(!ciclosLocal.has(k))ciclosLocal.set(k,new Set());ciclosLocal.get(k).add(diaISO(data));};
  for(const c of ciclosRes.data||[])addCiclo(c.localizacao,c.inicio);
- for(const ms of historicoMov.values())for(const m of ms){
-  if(/TRANSFER[EÊ]NCIA INTEGRAL DE LOCALIDADE/i.test(String(m.observacao||'')))addCiclo(m.destino,m.data_movimentacao);
- }
+ for(const ms of [...historicoMov.values(),...movPorAnimal.values()])for(const m of ms)if(integralContinuo(m))addCiclo(m.destino,m.data_movimentacao);
  const chaveCicloLocal=(x,movs=[])=>{
-  const local=normLocal(x.localizacao),fim=String(x.data_saida||dia).slice(0,10);
-  const entrada=x.data_entrada&&String(x.data_entrada).slice(0,10)<=fim?String(x.data_entrada).slice(0,10):null;
-  const entradas=movs.filter(m=>normLocal(m.destino)===local&&m.data_movimentacao&&String(m.data_movimentacao).slice(0,10)<=fim&&!/COMPENSA[CÇ][AÃ]O|RETIFICA[CÇ][AÃ]O|REAPROVEITAMENTO/i.test(String(m.observacao||''))).map(m=>String(m.data_movimentacao).slice(0,10));
+  const local=normLocal(x.localizacao),fim=diaISO(x.data_saida||dia);
+  const entrada=x.data_entrada&&diaISO(x.data_entrada)<=fim?diaISO(x.data_entrada):null;
+  const entradas=movs.filter(m=>normLocal(m.destino)===local&&m.data_movimentacao&&diaISO(m.data_movimentacao)<=fim&&!/COMPENSACAO|RETIFICACAO|REAPROVEITAMENTO/.test(normLocal(m.observacao))).map(m=>diaISO(m.data_movimentacao));
   const inicioLocal=[entrada,...entradas].filter(Boolean).sort().at(-1)||null;
-  // Uma nova ocupação no próprio dia da venda não pode reclassificar os
-  // animais que saíram antes da movimentação (ex.: venda pela manhã + troca de baia).
   const inicioCiclo=[...(ciclosLocal.get(local)||[])].filter(d=>d<fim||(d===fim&&inicioLocal===fim)).sort().at(-1);
-  return inicioCiclo?local+'|CICLO|'+inicioCiclo:inicioLocal?local+'|ENTRADA|'+inicioLocal:null;
+  // Na ausência de ciclo físico documentado, a data de início do ciclo individual
+  // prevalece sobre remanejamentos que preservaram esse início.
+  return inicioCiclo?local+'|CICLO|'+inicioCiclo:(entrada||inicioLocal)?local+'|ENTRADA|'+(entrada||inicioLocal):null;
  };
  historico=historico.map(x=>{const m=historicoMov.get(String(x.id))||[];return {...prepararPeriodoAbate(x,m,x.data_saida),_cicloLocalAbate:chaveCicloLocal(x,m)};});
- const parcialPorLocal=new Map();
+ const parcialPorLocal=new Map(),historicoUnicoGeral=new Map();
  for(const local of locais){
   const atuais=animais.filter(x=>normLocal(x.localizacao)===normLocal(local));
   const idsAtuais=new Set(atuais.map(x=>String(x.id)));
   const chaves=new Set(atuais.map(x=>chaveCicloLocal(x,movPorAnimal.get(String(x.id))||[])).filter(Boolean));
-  // Cada animal válido tem peso 1. Se a saída inclui mais de um ciclo
-  // da mesma localidade, unifica apenas esses ciclos, sem duplicar indivíduos.
-  const vendasLocal=historico.filter(x=>normLocal(x.localizacao)===normLocal(local)&&(idsAtuais.has(String(x.id))||(x._cicloLocalAbate&&chaves.has(x._cicloLocalAbate))));
+  const etapas=atuais.flatMap(x=>(trajetorias.get(String(x.id))||[]).map(m=>({...m,chave:chaveCicloLocal({localizacao:m.local,data_entrada:m.entrada,data_saida:m.limite},m.movs)}))).filter(m=>m.chave);
+  const vendas=(historico.filter(x=>(normLocal(x.localizacao)===normLocal(local)&&(idsAtuais.has(String(x.id))||(x._cicloLocalAbate&&chaves.has(x._cicloLocalAbate))))||etapas.some(m=>m.local===normLocal(x.localizacao)&&m.chave===x._cicloLocalAbate&&diaISO(x.data_saida)<=m.limite)));
+  const unicos=new Map(vendas.map(x=>[String(x.id),x]));
+  for(const x of atuais)if(!unicos.has(String(x.id)))unicos.set(String(x.id),x);
+  const vendasLocal=[...unicos.values()];for(const x of vendasLocal)historicoUnicoGeral.set(String(x.id),x);
   parcialPorLocal.set(local,{media:mediaGmd(vendasLocal),validos:gmdsValidos(vendasLocal).length,total:vendasLocal.length});
  }
-
  const grupos=new Map(),categoriasPorLocal=new Map();
  const categoriaVisao=x=>{const raw=String(x.categoria_animal||x.categoria||'').trim().toUpperCase();return raw==='VACA'||raw==='VACAS'?'VACAS':raw==='NOVILHA'||raw==='NOVILHAS'?'NOVILHAS':'';};
  for(const x of animais){const p=pMap.get(x.pesagem_id||'SEM_PESAGEM'),local=String(x.localizacao||'SEM LOCALIDADE').trim().toUpperCase(),cat=categoriaVisao(x);const key=JSON.stringify([local,cat]);if(!grupos.has(key))grupos.set(key,{p,local,cat,rows:[]});grupos.get(key).rows.push(x);if(!categoriasPorLocal.has(local))categoriasPorLocal.set(local,new Set());categoriasPorLocal.get(local).add(cat);}
@@ -10260,8 +10275,8 @@ window.visaoAbateCarregar=async function(){
  const custoArrobaGeral=custoArrobaDenominador>0?custoArrobaNumerador/custoArrobaDenominador:null;
  const rcGeral=rcDenominador>0?rcNumerador/rcDenominador*100:null;
  const pm=(i,render=fmt)=>parcial(media(i),mediaColunas[i].peso,animais.length,render);
- const histTotal=[...parcialPorLocal.values()].reduce((s,x)=>s+x.total,0);
- const footer=['<b>MÉDIA PONDERADA GERAL</b>','<b>'+animais.length+'</b>',pm(2),pm(3),pm(4),pm(5),parcial(rcGeral,rcQuantidade,animais.length,v=>v===null?fmt(null):fmt(v)+'%'),pm(7,v=>fmt(v,1)),pm(8,v=>fmt(v,3)),parcial(media(9),mediaColunas[9].peso,histTotal,v=>fmt(v,3)),pm(10,v=>fmt(v,3)),pm(11,reais),pm(12),parcial(custoArrobaGeral,mediaColunas[13].peso,animais.length,reais),pm(14,resultadoColorido),pm(15,reais),pm(16,reais),pm(17,reais),pm(18,reais),pm(19,reais),pm(20,resultadoColorido)];
+ const histGeral=[...historicoUnicoGeral.values()],histTotal=histGeral.length;
+ const footer=['<b>MÉDIA PONDERADA GERAL</b>','<b>'+animais.length+'</b>',pm(2),pm(3),pm(4),pm(5),parcial(rcGeral,rcQuantidade,animais.length,v=>v===null?fmt(null):fmt(v)+'%'),pm(7,v=>fmt(v,1)),pm(8,v=>fmt(v,3)),parcial(mediaGmd(histGeral),gmdsValidos(histGeral).length,histTotal,v=>fmt(v,3)),pm(10,v=>fmt(v,3)),pm(11,reais),pm(12),parcial(custoArrobaGeral,mediaColunas[13].peso,animais.length,reais),pm(14,resultadoColorido),pm(15,reais),pm(16,reais),pm(17,reais),pm(18,reais),pm(19,reais),pm(20,resultadoColorido)];
  html+='<tr class="va-total" style="font-weight:900;background:#eaf0ec">'+footer.map(v=>'<td>'+v+'</td>').join('')+'</tr>';
  html+='</tbody></table></div>';
  const fin=financeiroAbate,finCompleto=fin.completo===fin.qtd;
